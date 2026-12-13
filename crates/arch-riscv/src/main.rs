@@ -6,6 +6,8 @@
 #![no_std]
 #![no_main]
 
+use core::arch::global_asm;
+
 use arch_riscv::RiscvArch;
 use kernel::arch::Arch as _;
 
@@ -26,19 +28,22 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn _start() -> ! {
-    // Ponteiro de pilha no topo de RAM_KERNEL (símbolo exportado por memory.x).
-    unsafe {
-        core::arch::asm!(
-            ".option push",
-            ".option norelax",
-            "la gp, __global_pointer$",
-            ".option pop",
-        );
-        core::arch::asm!("la sp, {0}", sym _kernel_stack_top);
-    }
+// _start é escrito inteiramente em assembly para evitar o prólogo do compilador
+// antes de inicializar sp e gp (item 6).
+global_asm!(
+    ".option push",
+    ".option norelax",
+    ".globl _start",
+    "_start:",
+    "la gp, __global_pointer$",
+    "la sp, {0}",
+    "call rust_main",
+    ".option pop",
+    sym _kernel_stack_top,
+);
 
+#[no_mangle]
+pub extern "C" fn rust_main() -> ! {
     // Copia .data da Flash para a RAM e zera .bss (símbolos de memory.x).
     // Sem isso, TASKS e outros estáticos nascem com lixo do BSS (UB).
     unsafe {
@@ -55,11 +60,41 @@ pub extern "C" fn _start() -> ! {
 
     RiscvArch::init();
 
-    // Banner de boot via UART (stub: sem hardware UART nesta compilação).
-    print_banner();
+    // Cria a tarefa init e inicia o escalonador (item 5).
+    let init_entry: usize = init_task as *const () as usize;
+    let init_pid = match kernel::add_task(0, 0, init_entry) {
+        Ok(pid) => pid,
+        Err(_) => loop {
+            unsafe { core::arch::asm!("wfi"); }
+        },
+    };
+    unsafe {
+        kernel::set_current_pid(init_pid);
+        kernel::set_next_mepc(kernel::task_mepc(init_pid));
+    }
+
+    // Habilita interrupções de timer e armazena o primeiro tick.
+    RiscvArch::enable_interrupts();
+    RiscvArch::set_timer(kernel::TICK_MS);
+
+    // Inicia a primeira tarefa via context_switch (dispara ecall → trap_handler).
+    let dummy_sp: usize = 0;
+    unsafe {
+        RiscvArch::context_switch(
+            &dummy_sp as *const usize as *mut usize,
+            kernel::task_sp(init_pid),
+        );
+    }
 
     loop {
         RiscvArch::idle();
+    }
+}
+
+/// Tarefa init: loop simples (substituída pelo shell ou por app real depois).
+fn init_task() -> ! {
+    loop {
+        unsafe { core::arch::asm!("wfi"); }
     }
 }
 

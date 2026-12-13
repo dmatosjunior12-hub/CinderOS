@@ -63,6 +63,14 @@ impl Task {
     }
 }
 
+/// Handler de saída de tarefa: se a tarefa retornar, fica aqui esperando wfi.
+#[no_mangle]
+pub extern "C" fn task_exit() -> ! {
+    loop {
+        unsafe { core::arch::asm!("wfi"); }
+    }
+}
+
 static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
 
 static mut TASKS: [Option<Task>; MAX_TASKS] = [None; MAX_TASKS];
@@ -91,9 +99,13 @@ pub fn add_task(priority: u8, _sp: usize, entry: usize) -> KernelResult<usize> {
             return Err(KernelError::NoMem);
         }
         NEXT_PID.store(pid + 1, Ordering::Relaxed);
-        // Aloca pilha do pool estático; sp aponta para o topo (cresce para baixo).
+        // Aloca pilha do pool estático; sp aponta para o início do frame (128 B abaixo do topo).
         let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(256) as usize;
-        TASKS[slot] = Some(Task::new(pid, priority, stack_top, entry));
+        let frame_start = stack_top - 32 * 4; // 128 bytes abaixo do topo
+        // Monta frame inicial: ra = task_exit, a0 = 0 (sem parâmetro), restante zero (BSS já zerou).
+        core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize);
+        core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, 0); // a0 = pvParameters
+        TASKS[slot] = Some(Task::new(pid, priority, frame_start, entry));
         Ok(pid)
     }
 }
@@ -356,8 +368,10 @@ pub mod arch {
         /// Nunca retorna normalmente (o fluxo segue na próxima tarefa).
         unsafe fn context_switch(_current_sp: *mut usize, next_sp: usize);
         fn set_timer(ticks: u64);
+        /// Habilita interrupções de máquina (MTIE + MPIE) uma única vez.
+        fn enable_interrupts();
         fn configure_pmp();
-        /// Transição para User Mode (RISC-V: mstatus.MPP = U, mret).
+        /// Transição para User Mode (RISC-V: mstatus.MPP = U, mepc = entry, mret).
         unsafe fn enter_user_mode(entry: usize, sp: usize);
         fn idle();
     }

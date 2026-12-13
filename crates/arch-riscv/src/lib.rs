@@ -49,6 +49,7 @@ pub extern "C" fn trap_handler(
         let is_interrupt = mcause & (1 << (usize::BITS - 1)) != 0;
 
         if is_interrupt {
+            kernel::save_current_mepc(_mepc);
             kernel::tick();
             // Rearme o timer para o próximo tick.
             RiscvArch::set_timer(kernel::TICK_MS);
@@ -117,6 +118,7 @@ impl Arch for RiscvArch {
     }
 
     /// Apenas reprograma mtimecmp (rearme). Não habilita MIE/MTIE.
+    /// `ticks` está em ms; o mtime do QEMU virt roda a 10 MHz → 1 ms = 10_000 ciclos.
     fn set_timer(ticks: u64) {
         // CLINT (QEMU virt): base 0x0200_0000.
         // mtime em 0x0200_BFF8, mtimecmp hart 0 em 0x0200_4000.
@@ -125,10 +127,14 @@ impl Arch for RiscvArch {
         const MTIMECMP_LO: usize = 0x0200_4000;
         const MTIMECMP_HI: usize = 0x0200_4004;
         unsafe {
+            let ticks_cycles = ticks * 10_000;
             let mtime_lo = core::ptr::read_volatile(MTIME_LO as *const u32);
             let mtime_hi = core::ptr::read_volatile(MTIME_HI as *const u32);
             let mtime = (mtime_hi as u64) << 32 | mtime_lo as u64;
-            let target = mtime + ticks;
+            let target = mtime + ticks_cycles;
+            // Ordem segura para escrita de 64 bits em RV32: hi = -1 primeiro
+            // (desarma interrupção durante a atualização), depois lo, depois hi.
+            core::ptr::write_volatile(MTIMECMP_HI as *mut u32, 0xFFFF_FFFF);
             core::ptr::write_volatile(MTIMECMP_LO as *mut u32, target as u32);
             core::ptr::write_volatile(MTIMECMP_HI as *mut u32, (target >> 32) as u32);
         }
@@ -148,10 +154,8 @@ impl Arch for RiscvArch {
         }
     }
 
-}
-
-/// Habilita MTIE (mie bit 7) e MIE (mstatus bit 3) uma única vez.
-impl RiscvArch {
+    /// Habilita MTIE (mie bit 7) e MPIE (mstatus bit 7) uma única vez.
+    /// MPIE é restaurado em MIE pelo mret, então interrupções ficam ativas na tarefa.
     fn enable_interrupts() {
         unsafe {
             if TIMER_ENABLED {
@@ -162,7 +166,7 @@ impl RiscvArch {
             core::arch::asm!("csrw mie, {0}", in(reg) mie | (1 << 7));
             let mut mstatus: usize;
             core::arch::asm!("csrr {0}, mstatus", out(reg) mstatus);
-            core::arch::asm!("csrw mstatus, {0}", in(reg) mstatus | (1 << 3));
+            core::arch::asm!("csrw mstatus, {0}", in(reg) mstatus | (1 << 7));
             TIMER_ENABLED = true;
         }
     }

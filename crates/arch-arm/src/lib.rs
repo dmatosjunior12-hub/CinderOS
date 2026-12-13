@@ -1,4 +1,17 @@
 #![no_std]
 
-// Placeholder da Fase N (conforme PROMPT_MICROKERNEL_RUST_LVGL.md).
-// Esta crate será preenchida quando a respectiva fase for implementada.
+use kernel::arch::Arch;
+
+/// Placeholder da Fase N (conforme PROMPT_MICROKERNEL_RUST_LVGL.md).
+/// Esta crate será preenchida quando a respectiva fase for implementada.
+pub struct ArmArch;
+
+impl Arch for ArmArch {
+    fn init() {}
+    unsafe fn context_switch(_current_sp: *mut usize, _next_sp: usize) {}
+    fn set_timer(_ticks: u64) {}
+    fn enable_interrupts() {}
+    fn configure_pmp() {}
+    unsafe fn enter_user_mode(_entry: usize, _sp: usize) {}
+    fn idle() {}
+}
