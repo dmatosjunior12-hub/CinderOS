@@ -20,6 +20,9 @@ pub struct RiscvArch;
 extern "C" {
     /// Ponto de entrada de trap, definido em `trap.S` (seção `.trap`).
     fn trap_entry();
+    /// `mepc` da próxima tarefa, definido no kernel e escrito por
+    /// `trap_handler` antes da troca de contexto.
+    static mut NEXT_MEPC: usize;
 }
 
 /// Handler de trap chamado por `trap.S`.
@@ -38,6 +41,7 @@ pub extern "C" fn trap_handler(
     unsafe {
         let _pid = kernel::current_pid();
         kernel::save_current_sp(tf_sp);
+        kernel::save_current_mepc(_mepc);
 
         let cause = mcause & 0xFFF;
         let is_interrupt = mcause & (1 << (usize::BITS - 1)) != 0;
@@ -58,7 +62,7 @@ pub extern "C" fn trap_handler(
                 _ => Syscall::Yield,
             };
             let ret = kernel::syscall_handler(s, arg0, arg1, arg2);
-            // SAFETY: tf_sp aponta para o frame de 30 registradores salvo por
+            // SAFETY: tf_sp aponta para o frame de 32 registradores salvo por
             // trap.S; o slot a0 está no deslocamento 8*4 do frame. Escreve o
             // retorno da syscall para ser restaurado por LOAD_GPREGS ao usuário.
             core::ptr::write_unaligned((tf_sp as *mut usize).add(8), ret);
@@ -66,6 +70,7 @@ pub extern "C" fn trap_handler(
 
         let next_pid = kernel::schedule_next();
         kernel::set_current_pid(next_pid);
+        kernel::set_next_mepc(kernel::task_mepc(next_pid));
         kernel::task_sp(next_pid)
     }
 }
@@ -85,8 +90,9 @@ impl Arch for RiscvArch {
             kernel::set_next_sp(next_sp);
         }
         // `ecall` dispara o trap_handler, que efetiva a troca de contexto.
+        // a7 = número da syscall (0 = Yield); a0 recebe o novo sp (descartado aqui).
         unsafe {
-            asm!("ecall");
+            asm!("ecall", in("a7") 0, lateout("a0") _, options(nostack));
         }
     }
 

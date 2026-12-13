@@ -35,6 +35,10 @@ pub struct Task {
     pub priority: u8,
     /// Stack pointer da tarefa (salvo/restaurado a cada troca de contexto).
     pub sp: usize,
+    /// PC a restaurar no mret (ponto de entrada para tarefas novas).
+    pub mepc: usize,
+    /// Ponto de entrada da tarefa (usado ao criar a tarefa).
+    pub entry: usize,
     pub ticks: u64,
     /// Fila IPC de entrada (mensagens de até 64 bytes, sem alocação).
     pub ipc_head: usize,
@@ -43,12 +47,14 @@ pub struct Task {
 }
 
 impl Task {
-    const fn new(pid: usize, priority: u8, sp: usize) -> Self {
+    const fn new(pid: usize, priority: u8, sp: usize, entry: usize) -> Self {
         Self {
             pid,
             state: TaskState::Ready,
             priority,
             sp,
+            mepc: entry,
+            entry,
             ticks: 0,
             ipc_head: 0,
             ipc_len: 0,
@@ -62,11 +68,15 @@ static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
 static mut TASKS: [Option<Task>; MAX_TASKS] = [None; MAX_TASKS];
 static mut CURRENT_PID: usize = 0;
 static mut NEXT_SP: usize = 0;
+/// mepc da próxima tarefa a ser restaurado (lido pelo trap.S antes do mret).
+#[no_mangle]
+static mut NEXT_MEPC: usize = 0;
 /// Total de mensagens IPC enviadas (estatística exposta ao shell via `ipc-stat`).
 static mut IPC_SENT: AtomicUsize = AtomicUsize::new(0);
 
 /// Registra uma tarefa no escalonador. Retorna o PID atribuído.
-pub fn add_task(priority: u8, sp: usize) -> KernelResult<usize> {
+/// `entry` é o PC inicial (restaurado como `mepc` no primeiro `mret`).
+pub fn add_task(priority: u8, sp: usize, entry: usize) -> KernelResult<usize> {
     unsafe {
         let slot = TASKS.iter().position(|t| t.is_none()).ok_or(KernelError::NoMem)?;
         let pid = NEXT_PID.load(Ordering::Relaxed);
@@ -74,7 +84,7 @@ pub fn add_task(priority: u8, sp: usize) -> KernelResult<usize> {
             return Err(KernelError::NoMem);
         }
         NEXT_PID.store(pid + 1, Ordering::Relaxed);
-        TASKS[slot] = Some(Task::new(pid, priority, sp));
+        TASKS[slot] = Some(Task::new(pid, priority, sp, entry));
         Ok(pid)
     }
 }
@@ -97,6 +107,24 @@ pub unsafe fn save_current_sp(sp: usize) {
     }
 }
 
+/// Salva o `mepc` da tarefa atual (chamado pelo `trap_handler` da arch).
+pub unsafe fn save_current_mepc(mepc: usize) {
+    let pid = CURRENT_PID;
+    if let Some(task) = TASKS.iter_mut().flatten().find(|t| t.pid == pid) {
+        task.mepc = mepc;
+    }
+}
+
+/// Define o `mepc` da próxima tarefa (lido pelo `trap.S` antes do `mret`).
+pub unsafe fn set_next_mepc(mepc: usize) {
+    NEXT_MEPC = mepc;
+}
+
+/// Retorna o `mepc` da próxima tarefa (para o `trap.S` restaurar antes do `mret`).
+pub unsafe fn next_mepc() -> usize {
+    NEXT_MEPC
+}
+
 /// Envia uma mensagem IPC de até 64 bytes para a tarefa `dst` (sem alocação).
 pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
     let task = TASKS
@@ -116,6 +144,7 @@ pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
 }
 
 /// Recebe a próxima mensagem IPC da fila da tarefa atual.
+/// Bloqueia a tarefa (estado `Blocked`) quando a fila está vazia.
 pub unsafe fn ipc_recv(_src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
     let pid = CURRENT_PID;
     let task = TASKS
@@ -124,6 +153,7 @@ pub unsafe fn ipc_recv(_src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
         .find(|t| t.pid == pid)
         .ok_or(KernelError::InvalidTask)?;
     if task.ipc_len == 0 {
+        task.state = TaskState::Blocked;
         return Err(KernelError::NotReady);
     }
     *msg = task.ipc_queue[task.ipc_head].ok_or(KernelError::NotReady)?;
@@ -140,6 +170,17 @@ pub fn task_sp(pid: usize) -> usize {
             .flatten()
             .find(|t| t.pid == pid)
             .map(|t| t.sp)
+            .unwrap_or(0)
+    }
+}
+
+/// Retorna o `mepc` de uma tarefa (PC a restaurar no `mret`).
+pub fn task_mepc(pid: usize) -> usize {
+    unsafe {
+        TASKS.iter()
+            .flatten()
+            .find(|t| t.pid == pid)
+            .map(|t| t.mepc)
             .unwrap_or(0)
     }
 }
@@ -172,33 +213,69 @@ where
 }
 
 /// Avança um tick do timer (chamado pelo `trap_handler` na interrupção de timer).
+/// Define a tarefa atual como Running e incrementa seus ticks.
 pub fn tick() {
     unsafe {
         let pid = CURRENT_PID;
-        if let Some(t) = TASKS
-            .iter_mut()
-            .flatten()
-            .find(|t| t.pid == pid && t.state == TaskState::Running)
-        {
+        if let Some(t) = TASKS.iter_mut().flatten().find(|t| t.pid == pid) {
+            t.state = TaskState::Running;
             t.ticks += 1;
         }
     }
 }
 
-/// Escolhe a próxima tarefa Ready de maior prioridade (primeiro em caso de empate).
+/// Escolhe a próxima tarefa Ready de maior prioridade com rodízio.
+/// Escaneia circularmente a partir da tarefa após a atual; entre prioridades
+/// iguais, escolhe a próxima na ordem circular.
 pub fn schedule_next() -> usize {
     unsafe {
-        let mut best_pid = CURRENT_PID;
-        let mut best_prio: Option<u8> = None;
+        let mut pids: [usize; MAX_TASKS] = [0; MAX_TASKS];
+        let mut n = 0;
         for t in TASKS.iter().flatten() {
-            if t.state == TaskState::Ready {
-                let higher = match best_prio {
-                    None => true,
-                    Some(p) => t.priority > p,
-                };
-                if higher {
-                    best_prio = Some(t.priority);
-                    best_pid = t.pid;
+            pids[n] = t.pid;
+            n += 1;
+        }
+        if n == 0 {
+            return CURRENT_PID;
+        }
+
+        // Posição da tarefa atual na lista circular.
+        let mut start = 0;
+        for i in 0..n {
+            if pids[i] == CURRENT_PID {
+                start = i;
+                break;
+            }
+        }
+
+        // Primeira passagem: encontra a maior prioridade entre Ready.
+        let mut best_prio: Option<u8> = None;
+        for offset in 1..=n {
+            let pid = pids[(start + offset) % n];
+            if let Some(t) = TASKS.iter().flatten().find(|t| t.pid == pid) {
+                if t.state == TaskState::Ready {
+                    let higher = match best_prio {
+                        None => true,
+                        Some(p) => t.priority > p,
+                    };
+                    if higher {
+                        best_prio = Some(t.priority);
+                    }
+                }
+            }
+        }
+
+        // Segunda passagem: entre as de melhor prioridade, escolhe a primeira
+        // na ordem circular após a atual.
+        let mut best_pid = CURRENT_PID;
+        for offset in 1..=n {
+            let pid = pids[(start + offset) % n];
+            if let Some(t) = TASKS.iter().flatten().find(|t| t.pid == pid) {
+                if t.state == TaskState::Ready
+                    && best_prio.map_or(false, |p| t.priority == p)
+                {
+                    best_pid = pid;
+                    break;
                 }
             }
         }
@@ -208,14 +285,14 @@ pub fn schedule_next() -> usize {
 
 /// Dispatcher de syscalls invocado pelo `trap_handler` da arch.
 /// `syscall` é o número da syscall; `a0..a2` os três primeiros argumentos.
-pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, _a2: usize) -> usize {
+pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
     match syscall {
         Syscall::Yield => 0, // a troca de contexto é feita pelo trap_handler
         Syscall::Sleep => {
             let _ = a0;
             0
         }
-        Syscall::Spawn => match add_task(a1 as u8, a0) {
+        Syscall::Spawn => match add_task(a1 as u8, a0, a2) {
             Ok(pid) => pid, // PID 0 nunca é atribuído (NEXT_PID começa em 1)
             Err(_) => 0,    // 0 = falha, inequívoco
         },

@@ -11,19 +11,28 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 - `arch-riscv/src/main.rs`: `_start`, banner UART, panic handler.
 - Critério de aceite (banner + 2 tarefas via timer) depende de QEMU/placa — não executável aqui.
 
-## Fase 2 — Isolamento PMP, Syscalls e IPC — CONCLUÍDA (parcialmente)
+## Fase 2 — Isolamento PMP, Syscalls e IPC — EM ANDAMENTO (itens críticos corrigidos, pendentes abaixo)
 - `syscall-abi`: `Syscall` (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind), `IpcMessage` (64 bytes), `KernelError`, `KernelResult`.
 - `SYS_Yield`, `SYS_Sleep`, `SYS_Spawn` funcionais.
 - **Correções nesta sessão (kernel):**
-  - `save_current_sp`/`ipc_send`/`ipc_recv`/`task_sp`/`tick`: usavam `Option::map` + `unwrap` sobre cópia da tarefa, então escritas em `sp`, `ticks`, `ipc_*` e `state` eram perdidas. Agora usam `iter_mut().flatten().find(...)` para mutar a tarefa de verdade.
-  - `add_task`: consumia o PID mesmo quando a tabela estava cheia e só alcançava 7 de 8 tarefas (`NEXT_PID` começava em 1). Agora checa o slot livre antes de reclamar o PID e usa `PID 1..=MAX_TASKS`.
-  - `Spawn`: erro retornava `NoMem` (1), que colide com PID válido 1. Agora retorna `0` no erro (PID 0 nunca é atribuído).
-  - `schedule_next`: era O(n²) com `find` aninhado; agora O(n).
+  - `save_current_sp`/`ipc_send`/`ipc_recv`/`task_sp`/`tick`: usavam `Option::map` + `unwrap` sobre cópia da tarefa → escritas perdidas. Agora usam `iter_mut().flatten().find(...)`.
+  - `add_task`: consumia PID na falha e só alcançava 7/8 tarefas. Agora checa slot livre antes de reclamar PID.
+  - `Spawn`: erro retornava `NoMem` (1), colidindo com PID 1. Agora retorna `0`.
+  - `schedule_next`: era O(n²); agora O(n) com rodízio circular entre prioridades iguais.
+  - `Task`: adicionados campos `mepc` (PC a restaurar no `mret`) e `entry` (ponto de entrada).
+  - `tick`: define tarefa atual como `Running` e incrementa `ticks`.
+  - `ipc_recv`: define tarefa como `Blocked` quando fila vazia.
+  - `syscall_handler`: `Spawn` recebe `entry` (a2) e passa para `add_task`.
 - **Correções nesta sessão (arch-riscv):**
-  - `trap.S` nunca era montado (sem `global_asm!`) → `trap_entry` indefinido no link. Agora integrado via `global_asm!(include_str!("trap.S"))`.
-  - `trap.S` não avançava `mepc` após `ecall` → o `mret` reexecutava o `ecall` em loop. Agora avança `mepc` em 4 quando a causa é ecall de M-mode.
-  - `_start` não copiava `.data` nem zerava `.bss` → estáticos (incluindo `TASKS`) nasciam com lixo (UB). Agora inicializa ambos via símbolos de `memory.x`.
-  - `trap_handler`: encaminha argumentos da syscall, trata `cause 8` e `11`, preserva retorno no slot `a0` do frame do usuário.
+  - `trap.S` integrado via `global_asm!`; comentários `/* */` → `#`; `andi t1, s0, #0xFFF` → `bltz/li/bne` (montável pelo LLVM MC); frame 120→128 bytes (alinhamento ABI 16); restaura `mepc` da próxima tarefa via `NEXT_MEPC` antes do `mret`.
+  - `trap_handler`: encaminha argumentos da syscall, trata `cause 8` e `11`, preserva retorno no slot `a0`, salva/restaura `mepc` por tarefa.
+  - `_start`: inicializa `.data`/`.bss` via `addr_of!()` (endereços, não conteúdo da memória).
+  - `context_switch`: `ecall` com `in("a7") 0` e `lateout("a0") _`.
+- **Pendentes críticos (Fase 2):**
+  - `mepc` por tarefa: aplicado após `trap_handler`, pode valer para tarefa errada se houver troca entre salvar e restaurar.
+  - Escalonador sem rodízio completo entre prioridades iguais.
+  - Exceções não-ecall reexecutam em loop; timer/mstatus/mie não habilitados, então o escalonador nunca roda de verdade.
+  - Segurança: `IpcSend`/`IpcRecv` leem/escrevem ponteiros sem validar PMP; `msg.src` falsificável (qualquer tarefa lê/escreve memória do kernel).
 - PMP de verdade e falha controlada em User Mode dependem de `configure_pmp`/`enter_user_mode` (stubs em `arch-riscv`) — hardware/QEMU necessário.
 
 ## Fase 3 — Camada FreeRTOS + Shell — IMPLEMENTADA (compilável; runtime depende de hardware)
