@@ -201,11 +201,33 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             0
         }
         Syscall::Spawn => add_task(a1 as u8, a0).unwrap_or(KernelError::NoMem as usize),
-        // IpcSend/IpcRecv/IpcCall exigem ponteiros de usuário válidos e
-        // memória compartilhada via PMP — bloqueados até o alvo concreto.
-        Syscall::IpcSend => KernelError::NotReady as usize,
-        Syscall::IpcRecv => KernelError::NotReady as usize,
-        Syscall::IpcCall => KernelError::NotReady as usize,
+        Syscall::IpcSend => {
+            let dst = a0;
+            // SAFETY: esqueleto single-address-space; o caller é dono do ponteiro
+            // e a validação PMP do endereço de usuário fica para o arch concreto.
+            let msg = unsafe { core::ptr::read_unaligned(a1 as *const IpcMessage) };
+            match unsafe { ipc_send(dst, &msg) } {
+                Ok(()) => 0,
+                Err(e) => e as usize,
+            }
+        }
+        Syscall::IpcRecv => {
+            let mut msg = IpcMessage {
+                src: 0,
+                dst: 0,
+                payload: [0; 64],
+                flags: 0,
+            };
+            match unsafe { ipc_recv(a0, &mut msg) } {
+                Ok(()) => {
+                    // SAFETY: mesmo pressuposto de single-address-space acima.
+                    unsafe { core::ptr::write_unaligned(a1 as *mut IpcMessage, msg) };
+                    0
+                }
+                Err(e) => e as usize,
+            }
+        }
+        Syscall::IpcCall => KernelError::NotReady as usize, // síncrono (rendezvous) pendente
         Syscall::IrqBind => KernelError::NotReady as usize,
     }
 }

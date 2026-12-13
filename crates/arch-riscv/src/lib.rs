@@ -27,9 +27,9 @@ pub extern "C" fn trap_handler(
     _mepc: usize,
     tf_sp: usize,
     syscall: usize,
-    _arg0: usize,
-    _arg1: usize,
-    _arg2: usize,
+    arg0: usize,
+    arg1: usize,
+    arg2: usize,
 ) -> usize {
     unsafe {
         let _pid = kernel::current_pid();
@@ -40,24 +40,24 @@ pub extern "C" fn trap_handler(
 
         if is_interrupt {
             kernel::tick();
-        } else if cause == 8 {
-            // ecall -> syscall ou pedido de troca de contexto.
-            match syscall {
-                n if n == Syscall::Yield as usize => {} // troca de contexto abaixo
-                n => {
-                    let s = match n {
-                        0 => Syscall::Yield,
-                        1 => Syscall::Sleep,
-                        2 => Syscall::Spawn,
-                        3 => Syscall::IpcSend,
-                        4 => Syscall::IpcRecv,
-                        5 => Syscall::IpcCall,
-                        6 => Syscall::IrqBind,
-                        _ => Syscall::Yield,
-                    };
-                    let _ = kernel::syscall_handler(s, 0, 0, 0);
-                }
-            }
+        } else if cause == 8 || cause == 11 {
+            // ecall -> syscall (cause 8 = U-mode, 11 = M-mode; o esqueleto ainda
+            // roda em M-mode, então context_switch dispara cause 11).
+            let s = match syscall {
+                0 => Syscall::Yield,
+                1 => Syscall::Sleep,
+                2 => Syscall::Spawn,
+                3 => Syscall::IpcSend,
+                4 => Syscall::IpcRecv,
+                5 => Syscall::IpcCall,
+                6 => Syscall::IrqBind,
+                _ => Syscall::Yield,
+            };
+            let ret = kernel::syscall_handler(s, arg0, arg1, arg2);
+            // SAFETY: tf_sp aponta para o frame de 30 registradores salvo por
+            // trap.S; o slot a0 está no deslocamento 8*4 do frame. Escreve o
+            // retorno da syscall para ser restaurado por LOAD_GPREGS ao usuário.
+            core::ptr::write_unaligned((tf_sp as *mut usize).add(8), ret);
         }
 
         let next_pid = kernel::schedule_next();
