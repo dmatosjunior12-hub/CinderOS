@@ -46,12 +46,15 @@ global_asm!(
 pub extern "C" fn rust_main() -> ! {
     // Copia .data da Flash para a RAM e zera .bss (símbolos de memory.x).
     // Sem isso, TASKS e outros estáticos nascem com lixo do BSS (UB).
+    // No QEMU virt, _sikernel_data == _skernel_data (tudo em RAM), então pula a cópia.
     unsafe {
         let src = core::ptr::addr_of!(_sikernel_data) as *const u8;
         let dst = core::ptr::addr_of!(_skernel_data) as *mut u8;
         let count = core::ptr::addr_of!(_ekernel_data) as usize
             - core::ptr::addr_of!(_skernel_data) as usize;
-        core::ptr::copy_nonoverlapping(src, dst, count);
+        if src != dst {
+            core::ptr::copy_nonoverlapping(src, dst, count);
+        }
         let bss = core::ptr::addr_of!(_skernel_bss) as *mut u8;
         let bss_count = core::ptr::addr_of!(_ekernel_bss) as usize
             - core::ptr::addr_of!(_skernel_bss) as usize;
@@ -89,14 +92,55 @@ pub extern "C" fn rust_main() -> ! {
 }
 
 /// Tarefa init: loop simples (substituída pelo shell ou por app real depois).
+/// Tarefa init: imprime banner e contador via UART para verificar preempção.
 fn init_task() -> ! {
+    print_banner();
+    let mut counter: usize = 0;
     loop {
-        unsafe { core::arch::asm!("wfi"); }
+        // Escreve o contador decimal seguido de newline via UART.
+        let mut digits = [0u8; 16];
+        let mut n = counter;
+        let mut len = 0;
+        if n == 0 {
+            digits[len] = b'0';
+            len += 1;
+        } else {
+            while n > 0 {
+                digits[len] = b'0' + (n % 10) as u8;
+                n /= 10;
+                len += 1;
+            }
+        }
+        digits[len] = b'\n';
+        len += 1;
+        for i in (0..len).rev() {
+            uart_putc(digits[i]);
+        }
+        counter = counter.wrapping_add(1);
+        // Pequeno atraso para não saturar o UART e deixar o timer preemptar.
+        for _ in 0..50_000 {
+            core::hint::spin_loop();
+        }
     }
 }
 
-fn uart_putc(_byte: u8) {
-    /* stub: escreve no UART do alvo quando houver hardware. */
+fn uart_putc(byte: u8) {
+    // NS16550 no QEMU virt: endereço 0x1000_0000.
+    // THR (offset 0) e LSR (offset 5); bit 5 do LSR = THRE (fila de transmissão vazia).
+    const UART: usize = 0x1000_0000;
+    const THR: usize = 0;
+    const LSR: usize = 5;
+    const LSR_THRE: u8 = 1 << 5;
+    unsafe {
+        // Aguarda THR vazio antes de escrever.
+        loop {
+            let lsr = core::ptr::read_volatile((UART + LSR) as *const u8);
+            if lsr & LSR_THRE != 0 {
+                break;
+            }
+        }
+        core::ptr::write_volatile((UART + THR) as *mut u8, byte);
+    }
 }
 
 fn print_banner() {

@@ -111,6 +111,20 @@ impl Arch for RiscvArch {
         unsafe {
             asm!("csrw mtvec, {0}", in(reg) entry);
         }
+        // Liga MTIE (bit 7 de mie) para o timer do kernel gerar interrupções.
+        // Sem isso, a init_task entra em wfi e nunca acorda.
+        unsafe {
+            core::arch::asm!("csrs mie, {0}", in(reg) 1 << 7);
+        }
+        // Captura gp/tp do contexto de boot para os frames iniciais das tarefas.
+        // O kernel nunca lê registradores diretamente; esses valores vêm do arch.
+        unsafe {
+            let gp: usize;
+            core::arch::asm!("mv {0}, gp", out(reg) gp);
+            let tp: usize;
+            core::arch::asm!("mv {0}, tp", out(reg) tp);
+            kernel::set_task_defaults(gp, tp);
+        }
     }
 
     unsafe fn context_switch(_current_sp: *mut usize, next_sp: usize) {

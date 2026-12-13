@@ -88,6 +88,17 @@ static mut TASK_STACKS: [Stack; MAX_TASKS] = [Stack([0; 256]); MAX_TASKS];
 static mut NEXT_MEPC: usize = 0;
 /// Total de mensagens IPC enviadas (estatística exposta ao shell via `ipc-stat`).
 static mut IPC_SENT: AtomicUsize = AtomicUsize::new(0);
+/// Valor padrão de `gp` copiado do contexto de boot (usado nos frames iniciais).
+static mut DEFAULT_GP: usize = 0;
+/// Valor padrão de `tp` copiado do contexto de boot (usado nos frames iniciais).
+static mut DEFAULT_TP: usize = 0;
+
+/// Define os valores padrão de `gp`/`tp` copiados do contexto de boot.
+/// Chamado por `arch-riscv::RiscvArch::init()` (o kernel nunca lê registradores diretamente).
+pub unsafe fn set_task_defaults(gp: usize, tp: usize) {
+    DEFAULT_GP = gp;
+    DEFAULT_TP = tp;
+}
 
 /// Registra uma tarefa no escalonador. Retorna o PID atribuído.
 /// `entry` é o PC inicial (restaurado como `mepc` no primeiro `mret`).
@@ -102,16 +113,10 @@ pub fn add_task(priority: u8, _sp: usize, entry: usize) -> KernelResult<usize> {
         // Aloca pilha do pool estático; sp aponta para o início do frame (128 B abaixo do topo).
         let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(256) as usize;
         let frame_start = stack_top - 32 * 4; // 128 bytes abaixo do topo
-        // Copia gp e tp do contexto de boot para o frame inicial (senão o LOAD_GPREGS
-        // restaura zero e o kernel lê/escreve endereços errados no primeiro trap).
-        let gp: usize;
-        core::arch::asm!("mv {0}, gp", out(reg) gp);
-        let tp: usize;
-        core::arch::asm!("mv {0}, tp", out(reg) tp);
         // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
         core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize);   // slot 0: ra
-        core::ptr::write_unaligned((frame_start + 1 * 4) as *mut usize, gp);         // slot 1: gp
-        core::ptr::write_unaligned((frame_start + 2 * 4) as *mut usize, tp);         // slot 2: tp
+        core::ptr::write_unaligned((frame_start + 1 * 4) as *mut usize, DEFAULT_GP); // slot 1: gp
+        core::ptr::write_unaligned((frame_start + 2 * 4) as *mut usize, DEFAULT_TP); // slot 2: tp
         core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, 0);          // slot 8: a0 = pvParameters
         TASKS[slot] = Some(Task::new(pid, priority, frame_start, entry));
         Ok(pid)

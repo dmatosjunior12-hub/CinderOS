@@ -18,6 +18,8 @@ _kernel_ram_end     = ORIGIN(RAM_QEMU) + LENGTH(RAM_QEMU);
 /* Pilha principal do Kernel (Machine Mode) no topo da RAM */
 _kernel_stack_top   = ORIGIN(RAM_QEMU) + LENGTH(RAM_QEMU);
 
+ENTRY(_start)
+
 SECTIONS
 {
     /* Código e constantes privilegiadas do Microkernel */
