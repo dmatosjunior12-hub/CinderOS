@@ -30,7 +30,12 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 pub extern "C" fn _start() -> ! {
     // Ponteiro de pilha no topo de RAM_KERNEL (símbolo exportado por memory.x).
     unsafe {
-        core::arch::asm!("la gp, __global_pointer$");
+        core::arch::asm!(
+            ".option push",
+            ".option norelax",
+            "la gp, __global_pointer$",
+            ".option pop",
+        );
         core::arch::asm!("la sp, {0}", sym _kernel_stack_top);
     }
 

@@ -68,6 +68,13 @@ static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
 static mut TASKS: [Option<Task>; MAX_TASKS] = [None; MAX_TASKS];
 static mut CURRENT_PID: usize = 0;
 static mut NEXT_SP: usize = 0;
+/// Pilha alinhada a 16 B (requisito do RISC-V ABI).
+#[repr(align(16))]
+#[derive(Copy, Clone)]
+struct Stack([usize; 256]);
+
+/// Pool de pilhas estático (uma por slot de tarefa, 1 KB cada, alinhado 16 B).
+static mut TASK_STACKS: [Stack; MAX_TASKS] = [Stack([0; 256]); MAX_TASKS];
 /// mepc da próxima tarefa a ser restaurado (lido pelo trap.S antes do mret).
 #[no_mangle]
 static mut NEXT_MEPC: usize = 0;
@@ -76,7 +83,7 @@ static mut IPC_SENT: AtomicUsize = AtomicUsize::new(0);
 
 /// Registra uma tarefa no escalonador. Retorna o PID atribuído.
 /// `entry` é o PC inicial (restaurado como `mepc` no primeiro `mret`).
-pub fn add_task(priority: u8, sp: usize, entry: usize) -> KernelResult<usize> {
+pub fn add_task(priority: u8, _sp: usize, entry: usize) -> KernelResult<usize> {
     unsafe {
         let slot = TASKS.iter().position(|t| t.is_none()).ok_or(KernelError::NoMem)?;
         let pid = NEXT_PID.load(Ordering::Relaxed);
@@ -84,7 +91,9 @@ pub fn add_task(priority: u8, sp: usize, entry: usize) -> KernelResult<usize> {
             return Err(KernelError::NoMem);
         }
         NEXT_PID.store(pid + 1, Ordering::Relaxed);
-        TASKS[slot] = Some(Task::new(pid, priority, sp, entry));
+        // Aloca pilha do pool estático; sp aponta para o topo (cresce para baixo).
+        let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(256) as usize;
+        TASKS[slot] = Some(Task::new(pid, priority, stack_top, entry));
         Ok(pid)
     }
 }
@@ -148,7 +157,8 @@ pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
 }
 
 /// Recebe a próxima mensagem IPC da fila da tarefa atual.
-/// Bloqueia a tarefa (estado `Blocked`) quando a fila está vazia.
+/// Retorna NotReady quando a fila está vazia (sem alterar o estado da tarefa;
+/// o chamador decide se bloqueia ou não).
 pub unsafe fn ipc_recv(_src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
     let pid = CURRENT_PID;
     let task = TASKS
@@ -157,7 +167,6 @@ pub unsafe fn ipc_recv(_src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
         .find(|t| t.pid == pid)
         .ok_or(KernelError::InvalidTask)?;
     if task.ipc_len == 0 {
-        task.state = TaskState::Blocked;
         return Err(KernelError::NotReady);
     }
     *msg = task.ipc_queue[task.ipc_head].ok_or(KernelError::NotReady)?;
@@ -233,6 +242,13 @@ pub fn tick() {
 /// iguais, escolhe a próxima na ordem circular.
 pub fn schedule_next() -> usize {
     unsafe {
+        // Marca a tarefa atual como Ready para poder ser reagendada.
+        if let Some(t) = TASKS.iter_mut().flatten().find(|t| t.pid == CURRENT_PID) {
+            if t.state == TaskState::Running {
+                t.state = TaskState::Ready;
+            }
+        }
+
         let mut pids: [usize; MAX_TASKS] = [0; MAX_TASKS];
         let mut n = 0;
         for t in TASKS.iter().flatten() {

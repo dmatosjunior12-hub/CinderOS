@@ -29,6 +29,8 @@ const IPC_PAYLOAD: usize = 64;
 
 /// Contador estático de descritores de fila (item 11: não retornar NULL).
 static mut NEXT_QUEUE_ID: usize = 1;
+/// Tamanho do item por descritor de fila (índice = ID − 1). Máx. 16 filas.
+static mut QUEUE_ITEM_SIZE: [usize; 16] = [0; 16];
 
 /// Invoca uma syscall via `ecall`. `a7` = número, `a0..a2` = argumentos;
 /// o retorno vem em `a0` (o trap handler escreve o valor no slot `a0` do
@@ -109,11 +111,14 @@ pub extern "C" fn xTaskGetTickCount() -> TickType_t {
 #[no_mangle]
 pub extern "C" fn xQueueGenericCreate(
     _ux_queue_length: UBaseType_t,
-    _ux_item_size: u32,
+    ux_item_size: u32,
     _uc_queue_type: u8,
 ) -> QueueHandle_t {
     unsafe {
         let id = NEXT_QUEUE_ID;
+        if (id - 1) < QUEUE_ITEM_SIZE.len() {
+            QUEUE_ITEM_SIZE[id - 1] = ux_item_size as usize;
+        }
         NEXT_QUEUE_ID = id + 1;
         id as *mut c_void
     }
@@ -131,24 +136,33 @@ pub extern "C" fn xQueueGenericSend(
     if x_queue.is_null() || pv_item_to_queue.is_null() {
         return pdFAIL;
     }
+    let queue_id = x_queue as usize;
+    let item_size = unsafe {
+        if (queue_id - 1) < QUEUE_ITEM_SIZE.len() {
+            QUEUE_ITEM_SIZE[queue_id - 1]
+        } else {
+            IPC_PAYLOAD
+        }
+    };
     let mut msg = IpcMessage {
         src: 0,
-        dst: x_queue as usize,
+        dst: queue_id,
         payload: [0; IPC_PAYLOAD],
         flags: 0,
     };
-    // Copia o item (até o tamanho do payload) para a mensagem.
+    // Copia apenas ux_item_size bytes (não IPC_PAYLOAD inteiro).
+    let copy_len = item_size.min(IPC_PAYLOAD);
     unsafe {
         core::ptr::copy_nonoverlapping(
             pv_item_to_queue,
             msg.payload.as_mut_ptr() as *mut c_void,
-            IPC_PAYLOAD,
+            copy_len,
         );
     }
     let ret = unsafe {
         syscall(
             Syscall::IpcSend,
-            x_queue as usize,
+            queue_id,
             &msg as *const IpcMessage as usize,
             0,
         )
@@ -170,6 +184,14 @@ pub extern "C" fn xQueueReceive(
     if x_queue.is_null() || pv_buffer.is_null() {
         return pdFAIL;
     }
+    let queue_id = x_queue as usize;
+    let item_size = unsafe {
+        if (queue_id - 1) < QUEUE_ITEM_SIZE.len() {
+            QUEUE_ITEM_SIZE[queue_id - 1]
+        } else {
+            IPC_PAYLOAD
+        }
+    };
     loop {
         let mut msg = IpcMessage {
             src: 0,
@@ -177,10 +199,11 @@ pub extern "C" fn xQueueReceive(
             payload: [0; IPC_PAYLOAD],
             flags: 0,
         };
-        let ret = unsafe { syscall(Syscall::IpcRecv, x_queue as usize, &mut msg as *mut IpcMessage as usize, 0) };
+        let ret = unsafe { syscall(Syscall::IpcRecv, queue_id, &mut msg as *mut IpcMessage as usize, 0) };
         if ret == 0 {
+            let copy_len = item_size.min(IPC_PAYLOAD);
             unsafe {
-                core::ptr::copy_nonoverlapping(msg.payload.as_ptr(), pv_buffer as *mut u8, IPC_PAYLOAD);
+                core::ptr::copy_nonoverlapping(msg.payload.as_ptr(), pv_buffer as *mut u8, copy_len);
             }
             return pdPASS;
         }

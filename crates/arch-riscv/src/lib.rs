@@ -25,6 +25,9 @@ extern "C" {
     static mut NEXT_MEPC: usize;
 }
 
+/// Timer já habilitado (set depois da primeira tarefa).
+static mut TIMER_ENABLED: bool = false;
+
 /// Handler de trap chamado por `trap.S`.
 /// Recebe mcause, mepc, ponteiro do trap frame e os argumentos de syscall salvos.
 /// Retorna o novo stack pointer a ser restaurado pelo `trap.S`.
@@ -39,18 +42,20 @@ pub extern "C" fn trap_handler(
     arg2: usize,
 ) -> usize {
     unsafe {
-        let _pid = kernel::current_pid();
+        let old_pid = kernel::current_pid();
         kernel::save_current_sp(tf_sp);
-        kernel::save_current_mepc(_mepc);
 
         let cause = mcause & 0xFFF;
         let is_interrupt = mcause & (1 << (usize::BITS - 1)) != 0;
 
         if is_interrupt {
             kernel::tick();
+            // Rearme o timer para o próximo tick.
+            RiscvArch::set_timer(kernel::TICK_MS);
         } else if cause == 8 || cause == 11 {
-            // ecall -> syscall (cause 8 = U-mode, 11 = M-mode; o esqueleto ainda
-            // roda em M-mode, então context_switch dispara cause 11).
+            // ecall -> syscall (cause 8 = U-mode, 11 = M-mode).
+            // Salva mepc + 4 para a tarefa retomar após o ecall, não nele.
+            kernel::save_current_mepc(_mepc.wrapping_add(4));
             let s = match syscall {
                 0 => Syscall::Yield,
                 1 => Syscall::Sleep,
@@ -62,18 +67,32 @@ pub extern "C" fn trap_handler(
                 _ => Syscall::Yield,
             };
             let ret = kernel::syscall_handler(s, arg0, arg1, arg2);
+            // Habilita interrupções de timer após a primeira tarefa ser criada.
+            if s == Syscall::Spawn && ret != 0 {
+                RiscvArch::enable_interrupts();
+                RiscvArch::set_timer(kernel::TICK_MS);
+            }
             // SAFETY: tf_sp aponta para o frame de 32 registradores salvo por
             // trap.S; o slot a0 está no deslocamento 8*4 do frame. Escreve o
             // retorno da syscall para ser restaurado por LOAD_GPREGS ao usuário.
             core::ptr::write_unaligned((tf_sp as *mut usize).add(8), ret);
+        } else {
+            // Exceção não-ecall: salva mepc sem avançar (reexecuta a instrução).
+            kernel::save_current_mepc(_mepc);
         }
 
         let next_pid = kernel::schedule_next();
         kernel::set_current_pid(next_pid);
-        kernel::set_next_mepc(kernel::task_mepc(next_pid));
         let next_sp = kernel::task_sp(next_pid);
-        // Nenhuma tarefa válida para carregar (sp == 0): mantém o contexto atual.
-        if next_sp == 0 { tf_sp } else { next_sp }
+        if next_sp == 0 {
+            // Nenhuma tarefa válida: mantém contexto atual (sp e mepc).
+            kernel::set_current_pid(old_pid);
+            kernel::set_next_mepc(kernel::task_mepc(old_pid));
+            tf_sp
+        } else {
+            kernel::set_next_mepc(kernel::task_mepc(next_pid));
+            next_sp
+        }
     }
 }
 
@@ -84,7 +103,6 @@ impl Arch for RiscvArch {
         unsafe {
             asm!("csrw mtvec, {0}", in(reg) entry);
         }
-        Self::set_timer(kernel::TICK_MS);
     }
 
     unsafe fn context_switch(_current_sp: *mut usize, next_sp: usize) {
@@ -98,24 +116,21 @@ impl Arch for RiscvArch {
         }
     }
 
+    /// Apenas reprograma mtimecmp (rearme). Não habilita MIE/MTIE.
     fn set_timer(ticks: u64) {
-        // CLINT (QEMU virt): mtime em 0x2000_0000, mtimecmp hart 0 em 0x2000_0040.
-        const MTIME: usize = 0x2000_0000;
-        const MTIMECMP: usize = 0x2000_0040;
+        // CLINT (QEMU virt): base 0x0200_0000.
+        // mtime em 0x0200_BFF8, mtimecmp hart 0 em 0x0200_4000.
+        const MTIME_LO: usize = 0x0200_BFF8;
+        const MTIME_HI: usize = 0x0200_BFFC;
+        const MTIMECMP_LO: usize = 0x0200_4000;
+        const MTIMECMP_HI: usize = 0x0200_4004;
         unsafe {
-            let mtime_lo = core::ptr::read_volatile(MTIME as *const u32);
-            let mtime_hi = core::ptr::read_volatile((MTIME + 4) as *const u32);
+            let mtime_lo = core::ptr::read_volatile(MTIME_LO as *const u32);
+            let mtime_hi = core::ptr::read_volatile(MTIME_HI as *const u32);
             let mtime = (mtime_hi as u64) << 32 | mtime_lo as u64;
-            core::ptr::write_volatile(MTIMECMP as *mut u64, mtime + ticks);
-            // MTIE = bit 7 de mie; MIE = bit 3 de mstatus.
-            let mut mie: usize;
-            core::arch::asm!("csrr {0}, mie", out(reg) mie);
-            let mie_val = mie | (1 << 7);
-            core::arch::asm!("csrw mie, {0}", in(reg) mie_val);
-            let mut mstatus: usize;
-            core::arch::asm!("csrr {0}, mstatus", out(reg) mstatus);
-            let mstatus_val = mstatus | (1 << 3);
-            core::arch::asm!("csrw mstatus, {0}", in(reg) mstatus_val);
+            let target = mtime + ticks;
+            core::ptr::write_volatile(MTIMECMP_LO as *mut u32, target as u32);
+            core::ptr::write_volatile(MTIMECMP_HI as *mut u32, (target >> 32) as u32);
         }
     }
 
@@ -133,4 +148,22 @@ impl Arch for RiscvArch {
         }
     }
 
+}
+
+/// Habilita MTIE (mie bit 7) e MIE (mstatus bit 3) uma única vez.
+impl RiscvArch {
+    fn enable_interrupts() {
+        unsafe {
+            if TIMER_ENABLED {
+                return;
+            }
+            let mut mie: usize;
+            core::arch::asm!("csrr {0}, mie", out(reg) mie);
+            core::arch::asm!("csrw mie, {0}", in(reg) mie | (1 << 7));
+            let mut mstatus: usize;
+            core::arch::asm!("csrr {0}, mstatus", out(reg) mstatus);
+            core::arch::asm!("csrw mstatus, {0}", in(reg) mstatus | (1 << 3));
+            TIMER_ENABLED = true;
+        }
+    }
 }

@@ -73,8 +73,6 @@
     lw t4, 27 * 4(sp)
     lw t5, 28 * 4(sp)
     lw t6, 29 * 4(sp)
-    lw t7, 30 * 4(sp)
-    lw t8, 31 * 4(sp)
 .endm
 
 .section .trap, "ax", @progbits
@@ -97,21 +95,13 @@ trap_entry:
     mv   s0, a0            # s0 = mcause (callee-saved, sobrevive à call)
     call trap_handler      # a0 = novo stack pointer a restaurar
 
-    # Avança mepc após qualquer exceção (não interrupção) para o mret não
-    # reexecutar a instrução que causou a exceção. Interrupções não avançam
-    # mepc (queremos reexecutar a instrução interrompida).
-    bltz s0, 1f            # se interrupção, pula (não avança mepc)
-    csrr  t0, mepc
-    addi  t0, t0, 4        # mepc += 4 (pula a instrução faulting)
-    csrw  mepc, t0
-1:
-
     mv   sp, a0
-    LOAD_GPREGS
-    addi sp, sp, 32 * 4
-    # Restaura mepc da próxima tarefa antes do mret.
+    # Restaura mepc da próxima tarefa ANTES de restaurar registradores
+    # (não destrói t0 que LOAD_GPREGS vai restaurar).
     la t0, NEXT_MEPC
     lw t0, 0(t0)
     csrw mepc, t0
+    LOAD_GPREGS
+    addi sp, sp, 32 * 4
     mret
 .size trap_entry, . - trap_entry
