@@ -47,9 +47,14 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 - `lvgl-server`: protocolo IPC (`LvglOp`: DispFlush/IndevRead/LauncherDraw), structs `LvglReq`/`LvglResp`, `handle_ipc` + `lvgl_*`. LVGL e framebuffer físico são stubs (dependência externa não integrada).
 - Critério de aceite ("Launcher LVGL renderizando na tela física e respondendo a toque/botões via IPC") requer LVGL + display físico/QEMU — não executável aqui.
 
+## Fase 5 — Suporte às Lojas JS (Bruce Firmware & KryonOS) — IMPLEMENTADA (compilável; runtime depende de hardware)
+- `js-runtime-server`: protocolo IPC (`JsOp`: Eval/Require/Call/GarbageCollect), struct `JsReq`, enum `JsResult`, `handle_ipc` + `js_*` stubs.
+- Pontes Bruce Firmware: `js_bridge_display/storage/wifi/gpio/keyboard/dialog` (stubs → IPC para lvgl/vfs/net/hal-peripherals).
+- Adaptador KryonOS: `kryonos_read_app_json` + `kryonos_load_main_js` + struct `KryonosAppMeta` (stubs → VFS + js_eval/js_require via IPC).
+- Critério de aceite (executar `.js` real do Bruce Firmware e `app.json`+`main.js` do KryonOS) requer motor JS (QuickJS/Duktape) + QEMU/placa — não executável aqui.
+
 ## Próximos passos (ordem do spec)
-1. `js-runtime-server` (Fase 5): motor JS + pontes Bruce Firmware / KryonOS.
-2. `elf-loader` (Fase 6): carregador dinâmico de binários `.elf` (Tactility).
+1. `elf-loader` (Fase 6): carregador dinâmico de binários `.elf` (Tactility).
 
 ## Atalhos conhecidos (`shortcut:`)
 - `freertos-shim`: `vTaskDelete` sem `SYS_Delete`; `xTaskGetTickCount` sem `SYS_GetTickCount`; `xQueueGenericCreate` sem registro de filas — adicionar quando o escalonador/precisar.
