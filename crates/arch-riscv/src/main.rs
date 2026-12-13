@@ -68,12 +68,11 @@ pub extern "C" fn rust_main() -> ! {
     // NÃO definir current_pid antes do primeiro context_switch: o trap_handler
     // trata o primeiro switch naturalmente (current_pid = 0 → save_* são no-ops).
     let init_entry: usize = init_task as *const () as usize;
-    let init_pid = match kernel::add_task(0, 0, init_entry) {
+    let init_pid = match kernel::add_task(1, 0, init_entry) {
         Ok(pid) => pid,
-        Err(_) => loop {
-            core::hint::spin_loop();
-        },
+        Err(_) => loop { core::hint::spin_loop(); },
     };
+    let _idle_pid = kernel::add_task(0, 0, idle_task as *const () as usize);
 
     // Arma o timer. MPIE será setado no trap_handler antes de cada mret.
     RiscvArch::set_timer(kernel::TICK_MS);
@@ -122,6 +121,13 @@ fn init_task() -> ! {
         for _ in 0..50_000 {
             core::hint::spin_loop();
         }
+    }
+}
+
+/// Tarefa idle: prioridade mínima, dorme em wfi até o timer despertar uma tarefa bloqueada.
+fn idle_task() -> ! {
+    loop {
+        unsafe { core::arch::asm!("wfi"); }
     }
 }
 

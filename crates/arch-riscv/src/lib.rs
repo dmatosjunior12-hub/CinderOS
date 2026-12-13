@@ -65,7 +65,7 @@ pub extern "C" fn trap_handler(
                 4 => Syscall::IpcRecv,
                 5 => Syscall::IpcCall,
                 6 => Syscall::IrqBind,
-                _ => Syscall::Yield,
+                _ => Syscall::Invalid,
             };
             let ret = kernel::syscall_handler(s, arg0, arg1, arg2);
             // Habilita interrupções de timer após a primeira tarefa ser criada.

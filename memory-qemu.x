@@ -41,6 +41,7 @@ SECTIONS
     /* Dados inicializados do Microkernel */
     .kernel.data : ALIGN(4)
     {
+        __global_pointer$ = . + 0x800;
         _skernel_data = .;
         *(.kernel.data .kernel.data.*);
         *(.data .data.*);

@@ -40,6 +40,8 @@ pub struct Task {
     /// Ponto de entrada da tarefa (usado ao criar a tarefa).
     pub entry: usize,
     pub ticks: u64,
+    /// Tick global em que a tarefa deve despertar (0 = não está dormindo).
+    pub sleep_until: u64,
     /// Fila IPC de entrada (mensagens de até 64 bytes, sem alocação).
     pub ipc_head: usize,
     pub ipc_len: usize,
@@ -56,6 +58,7 @@ impl Task {
             mepc: entry,
             entry,
             ticks: 0,
+            sleep_until: 0,
             ipc_head: 0,
             ipc_len: 0,
             ipc_queue: [None; IPC_Q],
@@ -76,6 +79,8 @@ static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
 static mut TASKS: [Option<Task>; MAX_TASKS] = [None; MAX_TASKS];
 static mut CURRENT_PID: usize = 0;
 static mut NEXT_SP: usize = 0;
+/// Tick global (incrementado a cada interrupção de timer).
+static mut GLOBAL_TICK: u64 = 0;
 /// Pilha alinhada a 16 B (requisito do RISC-V ABI).
 #[repr(align(16))]
 #[derive(Copy, Clone)]
@@ -176,7 +181,10 @@ pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
     let slot = (task.ipc_head + task.ipc_len) % IPC_Q;
     task.ipc_queue[slot] = Some(msg);
     task.ipc_len += 1;
-    task.state = TaskState::Ready;
+    // Só acorda quem está bloqueado esperando IPC (não quem dorme por Sleep).
+    if task.state == TaskState::Blocked && task.sleep_until == 0 {
+        task.state = TaskState::Ready;
+    }
     unsafe { IPC_SENT.fetch_add(1, Ordering::Relaxed) };
     Ok(())
 }
@@ -192,6 +200,8 @@ pub unsafe fn ipc_recv(_src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
         .find(|t| t.pid == pid)
         .ok_or(KernelError::InvalidTask)?;
     if task.ipc_len == 0 {
+        task.state = TaskState::Blocked;
+        task.sleep_until = 0;
         return Err(KernelError::NotReady);
     }
     *msg = task.ipc_queue[task.ipc_head].ok_or(KernelError::NotReady)?;
@@ -251,15 +261,42 @@ where
 }
 
 /// Avança um tick do timer (chamado pelo `trap_handler` na interrupção de timer).
-/// Define a tarefa atual como Running e incrementa seus ticks.
+/// Acorda tarefas bloqueadas cujo sleep_until expirou e marca a atual como Running.
 pub fn tick() {
     unsafe {
+        GLOBAL_TICK += 1;
+        // Desperta tarefas bloqueadas cujo sleep_until expirou.
+        for t in TASKS.iter_mut().flatten() {
+            if t.state == TaskState::Blocked
+                && t.sleep_until != 0
+                && GLOBAL_TICK >= t.sleep_until
+            {
+                t.state = TaskState::Ready;
+                t.sleep_until = 0;
+            }
+        }
         let pid = CURRENT_PID;
         if let Some(t) = TASKS.iter_mut().flatten().find(|t| t.pid == pid) {
-            t.state = TaskState::Running;
-            t.ticks += 1;
+            if t.state != TaskState::Blocked {
+                t.state = TaskState::Running;
+                t.ticks += 1;
+            }
         }
     }
+}
+
+/// Bloqueia a tarefa atual até o tick `sleep_until` (ou imediatamente se 0).
+pub unsafe fn block_current(sleep_until: u64) {
+    let pid = CURRENT_PID;
+    if let Some(t) = TASKS.iter_mut().flatten().find(|t| t.pid == pid) {
+        t.state = TaskState::Blocked;
+        t.sleep_until = sleep_until;
+    }
+}
+
+/// Retorna o tick global atual.
+pub fn global_tick() -> u64 {
+    unsafe { GLOBAL_TICK }
 }
 
 /// Escolhe a próxima tarefa Ready de maior prioridade com rodízio.
@@ -334,8 +371,12 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
     match syscall {
         Syscall::Yield => 0, // a troca de contexto é feita pelo trap_handler
         Syscall::Sleep => {
-            let _ = a0;
-            0
+            if a0 == 0 {
+                0
+            } else {
+                unsafe { block_current(global_tick() + a0 as u64) };
+                0
+            }
         }
         Syscall::Spawn => match add_task(a1 as u8, a0, a2) {
             Ok(pid) => pid, // PID 0 nunca é atribuído (NEXT_PID começa em 1)
@@ -369,6 +410,7 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
         }
         Syscall::IpcCall => KernelError::NotReady as usize, // síncrono (rendezvous) pendente
         Syscall::IrqBind => KernelError::NotReady as usize,
+        Syscall::Invalid => KernelError::Denied as usize,
     }
 }
 
