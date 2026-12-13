@@ -19,6 +19,8 @@ extern "C" {
     static _ekernel_data: u8;
     static _skernel_bss: u8;
     static _ekernel_bss: u8;
+    static _suser_stacks: u8;
+    static _euser_stacks: u8;
 }
 
 #[panic_handler]
@@ -60,6 +62,12 @@ pub extern "C" fn rust_main() -> ! {
         let bss_count = core::ptr::addr_of!(_ekernel_bss) as usize
             - core::ptr::addr_of!(_skernel_bss) as usize;
         core::ptr::write_bytes(bss, 0, bss_count);
+
+        // Zera as pilhas de usuário (.user.stacks) para não nascerem com lixo.
+        let stacks = core::ptr::addr_of!(_suser_stacks) as *mut u8;
+        let stacks_count = core::ptr::addr_of!(_euser_stacks) as usize
+            - core::ptr::addr_of!(_suser_stacks) as usize;
+        core::ptr::write_bytes(stacks, 0, stacks_count);
     }
 
     RiscvArch::init();

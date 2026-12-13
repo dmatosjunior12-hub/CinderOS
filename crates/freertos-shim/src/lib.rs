@@ -119,7 +119,7 @@ pub extern "C" fn xQueueGenericCreate(
     if pid == 0 {
         return core::ptr::null_mut();
     }
-    if pid <= QUEUE_ITEM_SIZE.len() {
+    if unsafe { pid <= QUEUE_ITEM_SIZE.len() } {
         unsafe { QUEUE_ITEM_SIZE[pid - 1] = ux_item_size as usize };
     }
     pid as *mut c_void

@@ -115,6 +115,8 @@ extern "C" {
     static _kernel_ram_end: usize;
     static _suser_pool: usize;
     static _euser_pool: usize;
+    static _suser_stacks: usize;
+    static _euser_stacks: usize;
 }
 
 /// Valida que um ponteiro de usuário aponta para uma região legível/gravável
@@ -132,7 +134,9 @@ fn valid_ptr(ptr: usize) -> bool {
         let ke = core::ptr::addr_of!(_kernel_ram_end) as usize;
         let us = core::ptr::addr_of!(_suser_pool) as usize;
         let ue = core::ptr::addr_of!(_euser_pool) as usize;
-        (ptr >= ks && end <= ke) || (ptr >= us && end <= ue)
+        let ss = core::ptr::addr_of!(_suser_stacks) as usize;
+        let se = core::ptr::addr_of!(_euser_stacks) as usize;
+        (ptr >= ks && end <= ke) || (ptr >= us && end <= ue) || (ptr >= ss && end <= se)
     }
 }
 

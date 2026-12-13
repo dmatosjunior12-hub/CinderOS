@@ -86,9 +86,15 @@ pub extern "C" fn trap_handler(
 
         // O trap do RISC-V faz MPIE ← MIE, MIE ← 0 na entrada. Sem restaurar
         // MPIE aqui, o mret deixaria MIE = 0 e as interrupções nunca ficariam
-        // ativas na tarefa.
+        // ativas na tarefa. Também limpa MPP (bits 11-12) para U-mode: senão
+        // as tarefas continuam em M-mode e o PMP é ignorado.
         unsafe {
-            core::arch::asm!("csrs mstatus, {0}", in(reg) 1 << 7);
+            let mut mstatus: usize;
+            core::arch::asm!("csrr {0}, mstatus", out(reg) mstatus);
+            core::arch::asm!(
+                "csrw mstatus, {0}",
+                in(reg) (mstatus & !(3 << 11)) | (1 << 7)
+            );
         }
 
         let next_pid = kernel::schedule_next();
