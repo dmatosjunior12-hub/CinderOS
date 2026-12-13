@@ -10,6 +10,7 @@ use core::arch::global_asm;
 
 use arch_riscv::RiscvArch;
 use kernel::arch::Arch as _;
+use servers_lvgl_server::lvgl_server_entry;
 
 // Símbolos exportados pelo linker script `memory.x` (endereços, não conteúdo).
 extern "C" {
@@ -81,6 +82,7 @@ pub extern "C" fn rust_main() -> ! {
         Err(_) => loop { core::hint::spin_loop(); },
     };
     let _idle_pid = kernel::add_task(0, 0, idle_task as *const () as usize);
+let _lvgl_pid = kernel::add_task(1, 0, lvgl_server_entry as *const () as usize);
 
     // Arma o timer. MPIE será setado no trap_handler antes de cada mret.
     RiscvArch::set_timer(kernel::TICK_MS);

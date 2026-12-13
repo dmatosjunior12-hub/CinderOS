@@ -10,7 +10,7 @@
 
 #![no_std]
 
-use syscall_abi::{IpcMessage, KernelError, KernelResult};
+use syscall_abi::{IpcMessage, KernelError, KernelResult, Syscall};
 
 /// Operação do servidor LVGL transportada no payload de uma `IpcMessage`.
 #[repr(u8)]
@@ -235,4 +235,53 @@ pub fn framebuffer_len() -> usize {
 pub fn lvgl_init() -> KernelResult<()> {
     fb_fill(BG_COLOR);
     Ok(())
+}
+
+/// Invoca uma syscall via `ecall`. `a7` = número, `a0..a2` = argumentos;
+/// o retorno vem em `a0`.
+unsafe fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
+    let ret: usize;
+    core::arch::asm!(
+        "ecall",
+        in("a7") n as usize,
+        in("a0") a0,
+        in("a1") a1,
+        in("a2") a2,
+        lateout("a0") ret,
+        options(nostack),
+    );
+    ret
+}
+
+/// Entry point da tarefa servidor LVGL. Faz loop recebendo mensagens IPC
+/// de qualquer origem (`src = 0`) e despachando para `handle_ipc`.
+#[no_mangle]
+pub extern "C" fn lvgl_server_entry() -> ! {
+    unsafe { lvgl_init().ok() };
+
+    loop {
+        // Aguarda mensagem IPC de qualquer origem.
+        let mut msg = IpcMessage {
+            src: 0,
+            dst: 0,
+            payload: [0; 64],
+            flags: 0,
+        };
+
+        let ret = unsafe {
+            syscall(Syscall::IpcRecv, 0, &mut msg as *mut IpcMessage as usize, 0)
+        };
+
+        if ret == 0 {
+            if let Ok(resp) = handle_ipc(&msg) {
+                // Responde de volta ao remetente original.
+                unsafe {
+                    syscall(Syscall::IpcSend, msg.src, &resp as *const IpcMessage as usize, 0);
+                }
+            }
+        }
+
+        // Yield para não travar a CPU entre mensagens.
+        unsafe { syscall(Syscall::Yield, 0, 0, 0) };
+    }
 }
