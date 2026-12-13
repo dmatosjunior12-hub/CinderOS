@@ -53,8 +53,12 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 - Adaptador KryonOS: `kryonos_read_app_json` + `kryonos_load_main_js` + struct `KryonosAppMeta` (stubs → VFS + js_eval/js_require via IPC).
 - Critério de aceite (executar `.js` real do Bruce Firmware e `app.json`+`main.js` do KryonOS) requer motor JS (QuickJS/Duktape) + QEMU/placa — não executável aqui.
 
-## Próximos passos (ordem do spec)
-1. `elf-loader` (Fase 6): carregador dinâmico de binários `.elf` (Tactility).
+## Fase 6 — Carregador Dinâmico ELF para Apps Nativos do Tactility — IMPLEMENTADA (compilável; runtime depende de hardware)
+- `elf-loader`: protocolo IPC (`ElfOp`: Load/Resolve/Start/Unload), struct `ElfReq`, enum `ElfResult`, `handle_ipc` + `elf_*` stubs.
+- Structs ELF32: `Elf32_Ehdr`, `Elf32_Phdr`, `Elf32_Shdr`, `Elf32_Sym`, `Elf32_Rel`, `Elf32_Rela`.
+- Constantes ELF: números mágicos, tipos de máquina (EM_RISCV/EM_ARM), tipos de seção (SHT_*), tipos de segmento (PT_*), flags (PF_*), relocações RISC-V (R_RISCV_*) e ARM (R_ARM_*).
+- Funções: `elf_load`, `elf_relocate`, `elf_resolve_symbols`, `elf_create_task`, `elf_unload` (todos stubs → NotReady sem VFS/PMP real).
+- Critério de aceite (carregar `.elf` do VFS, renderizar UI LVGL e liberar memória) requer VFS real, PMP por tarefa e QEMU/placa — não executável aqui.
 
 ## Atalhos conhecidos (`shortcut:`)
 - `freertos-shim`: `vTaskDelete` sem `SYS_Delete`; `xTaskGetTickCount` sem `SYS_GetTickCount`; `xQueueGenericCreate` sem registro de filas — adicionar quando o escalonador/precisar.
