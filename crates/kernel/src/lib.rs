@@ -63,11 +63,11 @@ impl Task {
     }
 }
 
-/// Handler de saída de tarefa: se a tarefa retornar, fica aqui esperando wfi.
+/// Handler de saída de tarefa: se a tarefa retornar, fica aqui girando.
 #[no_mangle]
 pub extern "C" fn task_exit() -> ! {
     loop {
-        unsafe { core::arch::asm!("wfi"); }
+        core::hint::spin_loop();
     }
 }
 
@@ -102,9 +102,17 @@ pub fn add_task(priority: u8, _sp: usize, entry: usize) -> KernelResult<usize> {
         // Aloca pilha do pool estático; sp aponta para o início do frame (128 B abaixo do topo).
         let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(256) as usize;
         let frame_start = stack_top - 32 * 4; // 128 bytes abaixo do topo
-        // Monta frame inicial: ra = task_exit, a0 = 0 (sem parâmetro), restante zero (BSS já zerou).
-        core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize);
-        core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, 0); // a0 = pvParameters
+        // Copia gp e tp do contexto de boot para o frame inicial (senão o LOAD_GPREGS
+        // restaura zero e o kernel lê/escreve endereços errados no primeiro trap).
+        let gp: usize;
+        core::arch::asm!("mv {0}, gp", out(reg) gp);
+        let tp: usize;
+        core::arch::asm!("mv {0}, tp", out(reg) tp);
+        // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
+        core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize);   // slot 0: ra
+        core::ptr::write_unaligned((frame_start + 1 * 4) as *mut usize, gp);         // slot 1: gp
+        core::ptr::write_unaligned((frame_start + 2 * 4) as *mut usize, tp);         // slot 2: tp
+        core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, 0);          // slot 8: a0 = pvParameters
         TASKS[slot] = Some(Task::new(pid, priority, frame_start, entry));
         Ok(pid)
     }

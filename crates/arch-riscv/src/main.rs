@@ -61,20 +61,17 @@ pub extern "C" fn rust_main() -> ! {
     RiscvArch::init();
 
     // Cria a tarefa init e inicia o escalonador (item 5).
+    // NÃO definir current_pid antes do primeiro context_switch: o trap_handler
+    // trata o primeiro switch naturalmente (current_pid = 0 → save_* são no-ops).
     let init_entry: usize = init_task as *const () as usize;
     let init_pid = match kernel::add_task(0, 0, init_entry) {
         Ok(pid) => pid,
         Err(_) => loop {
-            unsafe { core::arch::asm!("wfi"); }
+            core::hint::spin_loop();
         },
     };
-    unsafe {
-        kernel::set_current_pid(init_pid);
-        kernel::set_next_mepc(kernel::task_mepc(init_pid));
-    }
 
-    // Habilita interrupções de timer e armazena o primeiro tick.
-    RiscvArch::enable_interrupts();
+    // Arma o timer. MPIE será setado no trap_handler antes de cada mret.
     RiscvArch::set_timer(kernel::TICK_MS);
 
     // Inicia a primeira tarefa via context_switch (dispara ecall → trap_handler).

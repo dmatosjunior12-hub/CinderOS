@@ -82,6 +82,13 @@ pub extern "C" fn trap_handler(
             kernel::save_current_mepc(_mepc);
         }
 
+        // O trap do RISC-V faz MPIE ← MIE, MIE ← 0 na entrada. Sem restaurar
+        // MPIE aqui, o mret deixaria MIE = 0 e as interrupções nunca ficariam
+        // ativas na tarefa.
+        unsafe {
+            core::arch::asm!("csrs mstatus, {0}", in(reg) 1 << 7);
+        }
+
         let next_pid = kernel::schedule_next();
         kernel::set_current_pid(next_pid);
         let next_sp = kernel::task_sp(next_pid);
