@@ -26,15 +26,16 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
   - `trap_handler`: encaminha argumentos da syscall, trata `cause 8` e `11`, preserva retorno no slot `a0` do frame do usuário.
 - PMP de verdade e falha controlada em User Mode dependem de `configure_pmp`/`enter_user_mode` (stubs em `arch-riscv`) — hardware/QEMU necessário.
 
-## Fase 3 — Camada FreeRTOS + Shell — EM ANDAMENTO
-- `freertos-shim`: implementada com os 9 símbolos `#[no_mangle] extern "C"` (`xTaskCreate`, `vTaskDelete`, `vTaskDelay`, `xTaskGetTickCount`, `xQueueGenericCreate`, `xQueueGenericSend`, `xQueueReceive`, `xSemaphoreTake`, `xSemaphoreGive`) traduzindo para syscalls via `ecall`. `xTaskCreate` → `SYS_SPAWN`, `vTaskDelay` → `SYS_SLEEP` funcionais; filas/semáforos mapeados para `SYS_IPC_SEND`/`SYS_IPC_RECV`.
-- Pendente: `hal-peripherals` (driver UART/GPIO/SPI/I2C em User Mode com PMP), `user-shell` (`ps`, `free`, `ipc-stat` sobre UART).
+## Fase 3 — Camada FreeRTOS + Shell — IMPLEMENTADA (compilável; runtime depende de hardware)
+- `freertos-shim`: 9 símbolos `#[no_mangle] extern "C"` (`xTaskCreate`, `vTaskDelete`, `vTaskDelay`, `xTaskGetTickCount`, `xQueueGenericCreate`, `xQueueGenericSend`, `xQueueReceive`, `xSemaphoreTake`, `xSemaphoreGive`) traduzindo para syscalls via `ecall`. `xTaskCreate` → `SYS_SPAWN`, `vTaskDelay` → `SYS_SLEEP` funcionais; filas/semáforos mapeados para `SYS_IPC_SEND`/`SYS_IPC_RECV`.
+- `hal-peripherals`: servidor de periféricos User Mode com protocolo IPC (`PeriphOp`: UartWrite/Read, GpioWrite/Read, SpiXfer, I2cXfer) e `handle_ipc`/`uart_write_*`. Operações de hardware são stub (sem UART físico/QEMU); acesso a MMIO depende de PMP.
+- `user-shell`: comandos `ps` (lista tarefas via `kernel::for_each_task`), `free` (memória, espelha memory.x), `ipc-stat` (contador `kernel::ipc_stat_sent`), `help`. Saída em buffer sem alocação.
+- Apoios ao kernel: contador `IPC_SENT` (incrementado em `ipc_send`), `ipc_stat_sent()` e `for_each_task()`.
 - Critério de aceite ("programa com API C do FreeRTOS roda em User Mode e responde no shell serial") requer `hal-peripherals` + UART real/QEMU — não executável aqui.
 
 ## Próximos passos (ordem do spec)
-1. `hal-peripherals` + `user-shell` (Fase 3) — dependem de UART/PMP.
-2. `vfs-server` + `lvgl-server` (Fase 4).
-3. `js-runtime-server` (Fase 5), `elf-loader` (Fase 6).
+1. `vfs-server` + `lvgl-server` (Fase 4).
+2. `js-runtime-server` (Fase 5), `elf-loader` (Fase 6).
 
 ## Atalhos conhecidos (`shortcut:`)
 - `freertos-shim`: `vTaskDelete` sem `SYS_Delete`; `xTaskGetTickCount` sem `SYS_GetTickCount`; `xQueueGenericCreate` sem registro de filas — adicionar quando o escalonador/precisar.

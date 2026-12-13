@@ -62,6 +62,8 @@ static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
 static mut TASKS: [Option<Task>; MAX_TASKS] = [None; MAX_TASKS];
 static mut CURRENT_PID: usize = 0;
 static mut NEXT_SP: usize = 0;
+/// Total de mensagens IPC enviadas (estatística exposta ao shell via `ipc-stat`).
+static mut IPC_SENT: AtomicUsize = AtomicUsize::new(0);
 
 /// Registra uma tarefa no escalonador. Retorna o PID atribuído.
 pub fn add_task(priority: u8, sp: usize) -> KernelResult<usize> {
@@ -109,6 +111,7 @@ pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
     task.ipc_queue[slot] = Some(*msg);
     task.ipc_len += 1;
     task.state = TaskState::Ready;
+    unsafe { IPC_SENT.fetch_add(1, Ordering::Relaxed) };
     Ok(())
 }
 
@@ -149,6 +152,23 @@ pub unsafe fn set_next_sp(sp: usize) {
 /// Retorna o próximo stack pointer a restaurar.
 pub unsafe fn next_sp() -> usize {
     NEXT_SP
+}
+
+/// Retorna o total de mensagens IPC enviadas (estatística para `ipc-stat`).
+pub fn ipc_stat_sent() -> usize {
+    unsafe { IPC_SENT.load(Ordering::Relaxed) }
+}
+
+/// Itera sobre todas as tarefas vivas (estatística para `ps`).
+pub fn for_each_task<F>(mut f: F)
+where
+    F: FnMut(&Task),
+{
+    unsafe {
+        for t in TASKS.iter().flatten() {
+            f(t);
+        }
+    }
 }
 
 /// Avança um tick do timer (chamado pelo `trap_handler` na interrupção de timer).
