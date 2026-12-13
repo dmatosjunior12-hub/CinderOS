@@ -29,10 +29,10 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
   - `_start`: inicializa `.data`/`.bss` via `addr_of!()` (endereços, não conteúdo da memória).
   - `context_switch`: `ecall` com `in("a7") 0` e `lateout("a0") _`.
 - **Pendentes críticos (Fase 2):**
-  - `mepc` por tarefa: aplicado após `trap_handler`, pode valer para tarefa errada se houver troca entre salvar e restaurar.
-  - Escalonador sem rodízio completo entre prioridades iguais.
-  - Exceções não-ecall reexecutam em loop; timer/mstatus/mie não habilitados, então o escalonador nunca roda de verdade.
-  - Segurança: `IpcSend`/`IpcRecv` leem/escrevem ponteiros sem validar PMP; `msg.src` falsificável (qualquer tarefa lê/escreve memória do kernel).
+  - `mepc` por tarefa: aplicado após `trap_handler`, pode valer para tarefa errada se houver troca entre salvar e restaurar (item 6).
+  - Escalonador sem rodízio completo entre prioridades iguais (item 7 parcialmente).
+  - Exceções não-ecall reexecutam em loop; timer/mstatus/mie não habilitados, então o escalonador nunca roda de verdade (item 8).
+  - Segurança: `IpcSend` carimba `msg.src` com `current_pid` (item 10 corrigido), mas ainda falta validação PMP de endereços de usuário.
 - PMP de verdade e falha controlada em User Mode dependem de `configure_pmp`/`enter_user_mode` (stubs em `arch-riscv`) — hardware/QEMU necessário.
 
 ## Fase 3 — Camada FreeRTOS + Shell — IMPLEMENTADA (compilável; runtime depende de hardware)
@@ -43,7 +43,7 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 - Critério de aceite requer `hal-peripherals` + UART real/QEMU — não executável aqui.
 
 ## Fase 4 — Servidor de Arquivos (VFS) e Servidor Gráfico LVGL — IMPLEMENTADA (compilável; runtime depende de hardware)
-- `vfs-server`: protocolo IPC (`VfsOp`: Open/Read/Write/Stat/Readdir/Close), structs `VfsReq`/`VfsResp`/`VfsStat`/`VfsDirEntry`, `handle_ipc` + `vfs_*`. Operações de storage são stub (sem LittleFS/FAT32/PMP ainda).
+- `vfs-server`: protocolo IPC (`VfsOp`: Open/Read/Write/Stat/Readdir/Close), structs `VfsReq`/`VfsStat`/`VfsDirEntry`, `handle_ipc` + `vfs_*`. Operações de storage são stub (sem LittleFS/FAT32/PMP ainda).
 - `lvgl-server`: protocolo IPC (`LvglOp`: DispFlush/IndevRead/LauncherDraw), structs `LvglReq`/`LvglResp`, `handle_ipc` + `lvgl_*`. LVGL e framebuffer físico são stubs (dependência externa não integrada).
 - Critério de aceite ("Launcher LVGL renderizando na tela física e respondendo a toque/botões via IPC") requer LVGL + display físico/QEMU — não executável aqui.
 

@@ -27,6 +27,9 @@ pub type TaskFunction_t = extern "C" fn(*mut c_void);
 /// Faixa de payload de uma mensagem IPC (mesma de `kernel::IPC_Q`/`IpcMessage`).
 const IPC_PAYLOAD: usize = 64;
 
+/// Contador estático de descritores de fila (item 11: não retornar NULL).
+static mut NEXT_QUEUE_ID: usize = 1;
+
 /// Invoca uma syscall via `ecall`. `a7` = número, `a0..a2` = argumentos;
 /// o retorno vem em `a0` (o trap handler escreve o valor no slot `a0` do
 /// frame do usuário antes de restaurar os registradores).
@@ -51,7 +54,7 @@ unsafe fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn xTaskCreate(
     px_task_code: TaskFunction_t,
-    _pc_name: *const i8,
+    _pc_name: *const c_char,
     _us_stack_depth: u32,
     _pv_parameters: *mut c_void,
     ux_priority: UBaseType_t,
@@ -100,16 +103,20 @@ pub extern "C" fn xTaskGetTickCount() -> TickType_t {
 
 /// Cria uma fila. O descritor é o identificador usado em `xQueueGenericSend`
 /// / `xQueueReceive` (no esqueleto, mapeado para um destino IPC).
-/// Atalho: não há registro de filas de usuário ainda; retorna descritor nulo.
-/// `shortcut: implementar um servidor de filas (ou reusar tarefas como filas)
-/// quando filas de usuário forem necessárias.`
+/// Retorna descritor não-nulo (item 11). `shortcut: implementar um servidor
+/// de filas (ou reusar tarefas como filas) quando filas de usuário forem
+/// necessárias.`
 #[no_mangle]
 pub extern "C" fn xQueueGenericCreate(
     _ux_queue_length: UBaseType_t,
     _ux_item_size: u32,
     _uc_queue_type: u8,
 ) -> QueueHandle_t {
-    core::ptr::null_mut()
+    unsafe {
+        let id = NEXT_QUEUE_ID;
+        NEXT_QUEUE_ID = id + 1;
+        id as *mut c_void
+    }
 }
 
 /// Envia um item para uma fila. Mapeia para `SYS_IPC_SEND`: o descritor da
@@ -130,13 +137,12 @@ pub extern "C" fn xQueueGenericSend(
         payload: [0; IPC_PAYLOAD],
         flags: 0,
     };
-    // Copia o item (até o tamanho do payload) para a mensagem. O tamanho real
-    // do item não é rastreado sem um registro de filas; copia-se o cabeçalho.
+    // Copia o item (até o tamanho do payload) para a mensagem.
     unsafe {
         core::ptr::copy_nonoverlapping(
             pv_item_to_queue,
             msg.payload.as_mut_ptr() as *mut c_void,
-            core::cmp::min(IPC_PAYLOAD, 1),
+            IPC_PAYLOAD,
         );
     }
     let ret = unsafe {
@@ -173,7 +179,7 @@ pub extern "C" fn xQueueReceive(
     let ret = unsafe { syscall(Syscall::IpcRecv, x_queue as usize, &mut msg as *mut IpcMessage as usize, 0) };
     if ret == 0 {
         unsafe {
-            core::ptr::copy_nonoverlapping(msg.payload.as_ptr(), pv_buffer as *mut u8, 1);
+            core::ptr::copy_nonoverlapping(msg.payload.as_ptr(), pv_buffer as *mut u8, IPC_PAYLOAD);
         }
         pdPASS
     } else {

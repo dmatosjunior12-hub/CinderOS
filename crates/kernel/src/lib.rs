@@ -126,7 +126,9 @@ pub unsafe fn next_mepc() -> usize {
 }
 
 /// Envia uma mensagem IPC de até 64 bytes para a tarefa `dst` (sem alocação).
+/// Carimba `msg.src` com o PID do remetente para evitar falsificação (item 10).
 pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
+    let src = CURRENT_PID;
     let task = TASKS
         .iter_mut()
         .flatten()
@@ -135,8 +137,10 @@ pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
     if task.ipc_len >= IPC_Q {
         return Err(KernelError::NoMem);
     }
+    let mut msg = *msg;
+    msg.src = src;
     let slot = (task.ipc_head + task.ipc_len) % IPC_Q;
-    task.ipc_queue[slot] = Some(*msg);
+    task.ipc_queue[slot] = Some(msg);
     task.ipc_len += 1;
     task.state = TaskState::Ready;
     unsafe { IPC_SENT.fetch_add(1, Ordering::Relaxed) };
