@@ -7,3 +7,4 @@ edition = "2021"
 kernel = { path = "../kernel" }
 syscall-abi = { path = "../syscall-abi" }
 servers-lvgl-server = { path = "../servers/lvgl-server" }
+servers-vfs-server = { path = "../servers/vfs-server" }
