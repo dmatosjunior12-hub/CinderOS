@@ -27,15 +27,20 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 - PMP de verdade e falha controlada em User Mode dependem de `configure_pmp`/`enter_user_mode` (stubs em `arch-riscv`) — hardware/QEMU necessário.
 
 ## Fase 3 — Camada FreeRTOS + Shell — IMPLEMENTADA (compilável; runtime depende de hardware)
-- `freertos-shim`: 9 símbolos `#[no_mangle] extern "C"` (`xTaskCreate`, `vTaskDelete`, `vTaskDelay`, `xTaskGetTickCount`, `xQueueGenericCreate`, `xQueueGenericSend`, `xQueueReceive`, `xSemaphoreTake`, `xSemaphoreGive`) traduzindo para syscalls via `ecall`. `xTaskCreate` → `SYS_SPAWN`, `vTaskDelay` → `SYS_SLEEP` funcionais; filas/semáforos mapeados para `SYS_IPC_SEND`/`SYS_IPC_RECV`.
-- `hal-peripherals`: servidor de periféricos User Mode com protocolo IPC (`PeriphOp`: UartWrite/Read, GpioWrite/Read, SpiXfer, I2cXfer) e `handle_ipc`/`uart_write_*`. Operações de hardware são stub (sem UART físico/QEMU); acesso a MMIO depende de PMP.
-- `user-shell`: comandos `ps` (lista tarefas via `kernel::for_each_task`), `free` (memória, espelha memory.x), `ipc-stat` (contador `kernel::ipc_stat_sent`), `help`. Saída em buffer sem alocação.
-- Apoios ao kernel: contador `IPC_SENT` (incrementado em `ipc_send`), `ipc_stat_sent()` e `for_each_task()`.
-- Critério de aceite ("programa com API C do FreeRTOS roda em User Mode e responde no shell serial") requer `hal-peripherals` + UART real/QEMU — não executável aqui.
+- `freertos-shim`: 9 símbolos `#[no_mangle] extern "C"` traduzindo para syscalls via `ecall`. `xTaskCreate` → `SYS_SPAWN`, `vTaskDelay` → `SYS_SLEEP` funcionais; filas/semáforos mapeados para `SYS_IPC_SEND`/`SYS_IPC_RECV`.
+- `hal-peripherals`: servidor de periféricos User Mode com protocolo IPC (`PeriphOp`: UartWrite/Read, GpioWrite/Read, SpiXfer, I2cXfer). Hardware é stub.
+- `user-shell`: comandos `ps`, `free`, `ipc-stat`, `help` em buffer sem alocação.
+- Apoios ao kernel: contador `IPC_SENT`, `ipc_stat_sent()`, `for_each_task()`.
+- Critério de aceite requer `hal-peripherals` + UART real/QEMU — não executável aqui.
+
+## Fase 4 — Servidor de Arquivos (VFS) e Servidor Gráfico LVGL — IMPLEMENTADA (compilável; runtime depende de hardware)
+- `vfs-server`: protocolo IPC (`VfsOp`: Open/Read/Write/Stat/Readdir/Close), structs `VfsReq`/`VfsResp`/`VfsStat`/`VfsDirEntry`, `handle_ipc` + `vfs_*`. Operações de storage são stub (sem LittleFS/FAT32/PMP ainda).
+- `lvgl-server`: protocolo IPC (`LvglOp`: DispFlush/IndevRead/LauncherDraw), structs `LvglReq`/`LvglResp`, `handle_ipc` + `lvgl_*`. LVGL e framebuffer físico são stubs (dependência externa não integrada).
+- Critério de aceite ("Launcher LVGL renderizando na tela física e respondendo a toque/botões via IPC") requer LVGL + display físico/QEMU — não executável aqui.
 
 ## Próximos passos (ordem do spec)
-1. `vfs-server` + `lvgl-server` (Fase 4).
-2. `js-runtime-server` (Fase 5), `elf-loader` (Fase 6).
+1. `js-runtime-server` (Fase 5): motor JS + pontes Bruce Firmware / KryonOS.
+2. `elf-loader` (Fase 6): carregador dinâmico de binários `.elf` (Tactility).
 
 ## Atalhos conhecidos (`shortcut:`)
 - `freertos-shim`: `vTaskDelete` sem `SYS_Delete`; `xTaskGetTickCount` sem `SYS_GetTickCount`; `xQueueGenericCreate` sem registro de filas — adicionar quando o escalonador/precisar.
