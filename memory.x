@@ -1,0 +1,114 @@
+/* ============================================================================
+ * Mapa de Memória (memory.x) — Microkernel Rust (#![no_std])
+ *
+ * Configurado por padrão para:
+ *   - Alvo Físico: ESP32-C6 (RISC-V RV32IMAC, 512 KB HP SRAM, até 4/8 MB Flash)
+ *   - Alvo Simulação: QEMU RISC-V (ajuste o ORIGIN via feature/linker se usar virt)
+ *
+ * IMPORTANTE (Regras da PMP no RISC-V):
+ *   Para usar proteção física de memória (NAPOT - Naturally Aligned Power-Of-Two),
+ *   as regiões protegidas devem ter tamanho potência de 2 e alinhamento igual ao
+ *   seu próprio tamanho (ex.: 64 KB alinhado em 0x10000).
+ * ============================================================================ */
+
+MEMORY
+{
+    /* Flash mapeada em memória (XIP - Execute In Place) no ESP32-C6 */
+    /* Reservando 64 KB para o Kernel e o restante para Servidores/Apps/VFS */
+    FLASH_KERNEL (rx)  : ORIGIN = 0x42000000, LENGTH = 64K
+    FLASH_USER   (rx)  : ORIGIN = 0x42010000, LENGTH = 1984K
+
+    /* HP SRAM do ESP32-C6 (Total: 512 KB -> 0x40800000 até 0x40880000) */
+    /* 1. RAM exclusiva do Microkernel (Modo Machine): 32 KB (Alinhada em 32K) */
+    RAM_KERNEL   (rwx) : ORIGIN = 0x40800000, LENGTH = 32K
+
+    /* 2. Memória Compartilhada controlada para buffers IPC / DMA: 32 KB (Alinhada em 32K) */
+    RAM_IPC_SHM  (rw)  : ORIGIN = 0x40808000, LENGTH = 32K
+
+    /* 3. Pool de Memória para Tarefas e Servidores de Usuário (User Mode): 384 KB */
+    /*    Subdividido em blocos alinhados pela PMP (ex: 64K + 128K + 192K) */
+    RAM_USER     (rwx) : ORIGIN = 0x40810000, LENGTH = 384K
+
+    /* 4. Reserva final da SRAM (64 KB) usada pelo bootloader ROM do ESP32-C6 */
+    RAM_ROM_RSVD (rw)  : ORIGIN = 0x40870000, LENGTH = 64K
+}
+
+/* Símbolos de fronteira exportados para o Kernel configurar a PMP no boot */
+_kernel_flash_start = ORIGIN(FLASH_KERNEL);
+_kernel_flash_end   = ORIGIN(FLASH_KERNEL) + LENGTH(FLASH_KERNEL);
+
+_user_flash_start   = ORIGIN(FLASH_USER);
+_user_flash_end     = ORIGIN(FLASH_USER) + LENGTH(FLASH_USER);
+
+_kernel_ram_start   = ORIGIN(RAM_KERNEL);
+_kernel_ram_end     = ORIGIN(RAM_KERNEL) + LENGTH(RAM_KERNEL);
+
+_ipc_shm_start      = ORIGIN(RAM_IPC_SHM);
+_ipc_shm_end        = ORIGIN(RAM_IPC_SHM) + LENGTH(RAM_IPC_SHM);
+
+_user_ram_start     = ORIGIN(RAM_USER);
+_user_ram_end       = ORIGIN(RAM_USER) + LENGTH(RAM_USER);
+
+/* Pilha principal do Kernel (Machine Mode) no topo de RAM_KERNEL */
+_kernel_stack_top   = ORIGIN(RAM_KERNEL) + LENGTH(RAM_KERNEL);
+
+SECTIONS
+{
+    /* Código e constantes privilegiadas do Microkernel */
+    .kernel.text : ALIGN(4)
+    {
+        KEEP(*(.init));
+        KEEP(*(.trap));
+        *(.kernel.text .kernel.text.*);
+        *(.text .text.*);
+    } > FLASH_KERNEL
+
+    .kernel.rodata : ALIGN(4)
+    {
+        *(.kernel.rodata .kernel.rodata.*);
+        *(.rodata .rodata.*);
+        *(.srodata .srodata.*);
+    } > FLASH_KERNEL
+
+    /* Dados inicializados do Microkernel */
+    .kernel.data : ALIGN(4)
+    {
+        _skernel_data = .;
+        *(.kernel.data .kernel.data.*);
+        *(.data .data.*);
+        *(.sdata .sdata.*);
+        _ekernel_data = .;
+    } > RAM_KERNEL AT > FLASH_KERNEL
+
+    _sikernel_data = LOADADDR(.kernel.data);
+
+    /* Dados não inicializados (BSS) do Microkernel */
+    .kernel.bss (NOLOAD) : ALIGN(4)
+    {
+        _skernel_bss = .;
+        *(.kernel.bss .kernel.bss.*);
+        *(.bss .bss.*);
+        *(.sbss .sbss.*);
+        *(COMMON);
+        _ekernel_bss = .;
+    } > RAM_KERNEL
+
+    /* Código e dados dos Servidores em Espaço de Usuário */
+    .user.text : ALIGN(16)
+    {
+        *(.user.text .user.text.*);
+    } > FLASH_USER
+
+    .user.rodata : ALIGN(16)
+    {
+        *(.user.rodata .user.rodata.*);
+    } > FLASH_USER
+
+    /* Pool de Alocação para Stacks e Heaps das Tarefas de Usuário */
+    .user.pool (NOLOAD) : ALIGN(4096)
+    {
+        _suser_pool = .;
+        . = . + LENGTH(RAM_USER);
+        _euser_pool = .;
+    } > RAM_USER
+}

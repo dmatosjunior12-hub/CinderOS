@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+
+members = [
+    "crates/kernel",
+    "crates/arch-riscv",
+    "crates/arch-arm",
+    "crates/syscall-abi",
+    "crates/freertos-shim",
+    "crates/servers/hal-peripherals",
+    "crates/servers/vfs-server",
+    "crates/servers/net-server",
+    "crates/servers/lvgl-server",
+    "crates/servers/js-runtime-server",
+    "crates/servers/elf-loader",
+    "crates/user-shell",
+]
+
+exclude = [
+    "tests/qemu-integration",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Microkernel Rust OS Team"]
+
+[workspace.dependencies]
+# Núcleo bare-metal e sincronização sem std
+riscv = "0.12"
+riscv-rt = "0.13"
+critical-section = "1.1"
+heapless = "0.8"
+bitflags = "2.6"
+log = { version = "0.4", default-features = false }
+
+# Crates internos do Workspace
+kernel = { path = "crates/kernel" }
+arch-riscv = { path = "crates/arch-riscv" }
+arch-arm = { path = "crates/arch-arm" }
+syscall-abi = { path = "crates/syscall-abi" }
+freertos-shim = { path = "crates/freertos-shim" }
+
+[profile.dev]
+opt-level = "s"
+debug = true
+lto = false
+panic = "abort"
+
+[profile.release]
+opt-level = "z"
+debug = true
+lto = "fat"
+codegen-units = 1
+panic = "abort"

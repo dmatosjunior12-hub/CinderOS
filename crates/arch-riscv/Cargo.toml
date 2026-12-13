@@ -1,0 +1,8 @@
+[package]
+name = "arch-riscv"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+kernel = { path = "../kernel" }
+syscall-abi = { path = "../syscall-abi" }

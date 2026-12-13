@@ -1,0 +1,107 @@
+//! arch-riscv — implementação da trait `Arch` para RISC-V (ESP32-C3/C6 / QEMU virt).
+//!
+//! Este arquivo é um esqueleto da Fase 1: compila para `riscv32imac-unknown-none-elf`
+//! mas o comportamento real em hardware (PMP, timer CLINT, User Mode) ainda depende
+//! do alvo concreto e não é verificável sem QEMU/placa.
+
+#![no_std]
+
+use core::arch::asm;
+
+use kernel::arch::Arch;
+use syscall_abi::Syscall;
+
+pub struct RiscvArch;
+
+extern "C" {
+    /// Ponto de entrada de trap, definido em `trap.S` (seção `.trap`).
+    fn trap_entry();
+}
+
+/// Handler de trap chamado por `trap.S`.
+/// Recebe mcause, mepc, ponteiro do trap frame e os argumentos de syscall salvos.
+/// Retorna o novo stack pointer a ser restaurado pelo `trap.S`.
+#[no_mangle]
+pub extern "C" fn trap_handler(
+    mcause: usize,
+    _mepc: usize,
+    tf_sp: usize,
+    syscall: usize,
+    _arg0: usize,
+    _arg1: usize,
+    _arg2: usize,
+) -> usize {
+    unsafe {
+        let _pid = kernel::current_pid();
+        kernel::save_current_sp(tf_sp);
+
+        let cause = mcause & 0xFFF;
+        let is_interrupt = mcause & (1 << (usize::BITS - 1)) != 0;
+
+        if is_interrupt {
+            kernel::tick();
+        } else if cause == 8 {
+            // ecall -> syscall ou pedido de troca de contexto.
+            match syscall {
+                n if n == Syscall::Yield as usize => {} // troca de contexto abaixo
+                n => {
+                    let s = match n {
+                        0 => Syscall::Yield,
+                        1 => Syscall::Sleep,
+                        2 => Syscall::Spawn,
+                        3 => Syscall::IpcSend,
+                        4 => Syscall::IpcRecv,
+                        5 => Syscall::IpcCall,
+                        6 => Syscall::IrqBind,
+                        _ => Syscall::Yield,
+                    };
+                    let _ = kernel::syscall_handler(s, 0, 0, 0);
+                }
+            }
+        }
+
+        let next_pid = kernel::schedule_next();
+        kernel::set_current_pid(next_pid);
+        kernel::task_sp(next_pid)
+    }
+}
+
+impl Arch for RiscvArch {
+    fn init() {
+        Self::configure_pmp();
+        let entry: usize = trap_entry as *const () as usize;
+        unsafe {
+            asm!("csrw mtvec, {0}", in(reg) entry);
+        }
+        Self::set_timer(kernel::TICK_MS);
+    }
+
+    unsafe fn context_switch(_current_sp: *mut usize, next_sp: usize) {
+        unsafe {
+            kernel::set_next_sp(next_sp);
+        }
+        // `ecall` dispara o trap_handler, que efetiva a troca de contexto.
+        unsafe {
+            asm!("ecall");
+        }
+    }
+
+    fn set_timer(_ticks: u64) {
+        // stub: programar mtimecmp (CLINT/QEMU virt) pendente de alvo concreto.
+    }
+
+    fn configure_pmp() {
+        // stub: configurar regiões PMP (NAPOT) pendente de alvo concreto.
+    }
+
+    unsafe fn enter_user_mode(_entry: usize, _sp: usize) {
+        // stub: mstatus.MPP = U, mepc = entry, msp = sp, mret.
+    }
+
+    fn idle() {
+        unsafe {
+            asm!("wfi");
+        }
+    }
+
+}
