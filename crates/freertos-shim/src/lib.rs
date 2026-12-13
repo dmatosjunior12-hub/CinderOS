@@ -50,14 +50,18 @@ unsafe fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
 /// arch ao montar o frame inicial (User Mode ainda é stub em `arch-riscv`).
 #[no_mangle]
 pub extern "C" fn xTaskCreate(
-    _px_task_code: TaskFunction_t,
+    px_task_code: TaskFunction_t,
     _pc_name: *const i8,
     _us_stack_depth: u32,
     _pv_parameters: *mut c_void,
     ux_priority: UBaseType_t,
     px_created_task: *mut TaskHandle_t,
 ) -> BaseType_t {
-    let ret = unsafe { syscall(Syscall::Spawn, 0, ux_priority as usize, 0) };
+    // `px_task_code` é o ponto de entrada da tarefa; passa como `entry` (a2)
+    // para que o kernel configure `mepc` e o `mret` volte para aqui.
+    let ret = unsafe {
+        syscall(Syscall::Spawn, 0, ux_priority as usize, px_task_code as usize)
+    };
     let ok = ret != 0;
     if ok && !px_created_task.is_null() {
         unsafe { *px_created_task = ret as *mut c_void };
