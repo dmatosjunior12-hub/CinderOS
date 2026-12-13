@@ -15,6 +15,9 @@ pub const MAX_TASKS: usize = 8;
 /// Tick do escalonador em ms.
 pub const TICK_MS: u64 = 10;
 
+/// Capacidade da fila IPC de cada tarefa (mensagens de até 64 bytes, sem alocação).
+pub const IPC_Q: usize = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum TaskState {
@@ -33,6 +36,10 @@ pub struct Task {
     /// Stack pointer da tarefa (salvo/restaurado a cada troca de contexto).
     pub sp: usize,
     pub ticks: u64,
+    /// Fila IPC de entrada (mensagens de até 64 bytes, sem alocação).
+    pub ipc_head: usize,
+    pub ipc_len: usize,
+    pub ipc_queue: [Option<IpcMessage>; IPC_Q],
 }
 
 impl Task {
@@ -43,6 +50,9 @@ impl Task {
             priority,
             sp,
             ticks: 0,
+            ipc_head: 0,
+            ipc_len: 0,
+            ipc_queue: [None; IPC_Q],
         }
     }
 }
@@ -84,6 +94,41 @@ pub unsafe fn save_current_sp(sp: usize) {
     }) {
         task.unwrap().sp = sp;
     }
+}
+
+/// Envia uma mensagem IPC de até 64 bytes para a tarefa `dst` (sem alocação).
+pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
+    let task = TASKS
+        .iter_mut()
+        .find(|t| t.map(|t| t.pid == dst).unwrap_or(false))
+        .ok_or(KernelError::InvalidTask)?;
+    let mut task = task.unwrap();
+    if task.ipc_len >= IPC_Q {
+        return Err(KernelError::NoMem);
+    }
+    let slot = (task.ipc_head + task.ipc_len) % IPC_Q;
+    task.ipc_queue[slot] = Some(*msg);
+    task.ipc_len += 1;
+    task.state = TaskState::Ready;
+    Ok(())
+}
+
+/// Recebe a próxima mensagem IPC da fila da tarefa atual.
+pub unsafe fn ipc_recv(_src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
+    let pid = CURRENT_PID;
+    let task = TASKS
+        .iter_mut()
+        .find(|t| t.map(|t| t.pid == pid).unwrap_or(false))
+        .ok_or(KernelError::InvalidTask)?;
+    let mut task = task.unwrap();
+    if task.ipc_len == 0 {
+        return Err(KernelError::NotReady);
+    }
+    *msg = task.ipc_queue[task.ipc_head].ok_or(KernelError::NotReady)?;
+    task.ipc_queue[task.ipc_head] = None;
+    task.ipc_head = (task.ipc_head + 1) % IPC_Q;
+    task.ipc_len -= 1;
+    Ok(())
 }
 
 /// Retorna o stack pointer de uma tarefa (usado para restaurar o contexto).
@@ -155,14 +200,10 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             let _ = a0;
             0
         }
-        Syscall::Spawn => {
-            let _ = (a0, a1, a2);
-            KernelError::NotReady as usize
-        }
-        Syscall::IpcSend => {
-            let _ = (a0, a1, a2);
-            KernelError::NotReady as usize
-        }
+        Syscall::Spawn => add_task(a1 as u8, a0).unwrap_or(KernelError::NoMem as usize),
+        // IpcSend/IpcRecv/IpcCall exigem ponteiros de usuário válidos e
+        // memória compartilhada via PMP — bloqueados até o alvo concreto.
+        Syscall::IpcSend => KernelError::NotReady as usize,
         Syscall::IpcRecv => KernelError::NotReady as usize,
         Syscall::IpcCall => KernelError::NotReady as usize,
         Syscall::IrqBind => KernelError::NotReady as usize,
