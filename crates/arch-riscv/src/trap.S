@@ -97,14 +97,12 @@ trap_entry:
     mv   s0, a0            # s0 = mcause (callee-saved, sobrevive à call)
     call trap_handler      # a0 = novo stack pointer a restaurar
 
-    # Avança mepc após ecall para o mret não reexecutar a mesma instrução.
-    # Interrupções não avançam mepc (queremos reexecutar a instrução
-    # interrompida). No esqueleto roda em M-mode, logo ecall => cause 11.
-    bltz s0, 1f            # se mcause negativo (bit de interrupção), pula
-    li    t1, 11
-    bne   s0, t1, 1f       # não é ecall de M-mode, pula
+    # Avança mepc após qualquer exceção (não interrupção) para o mret não
+    # reexecutar a instrução que causou a exceção. Interrupções não avançam
+    # mepc (queremos reexecutar a instrução interrompida).
+    bltz s0, 1f            # se interrupção, pula (não avança mepc)
     csrr  t0, mepc
-    addi  t0, t0, 4        # mepc += 4 (pula o ecall)
+    addi  t0, t0, 4        # mepc += 4 (pula a instrução faulting)
     csrw  mepc, t0
 1:
 

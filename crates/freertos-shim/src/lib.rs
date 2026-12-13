@@ -7,7 +7,7 @@
 
 #![no_std]
 
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 
 use syscall_abi::{IpcMessage, Syscall};
 
@@ -165,25 +165,31 @@ pub extern "C" fn xQueueGenericSend(
 pub extern "C" fn xQueueReceive(
     x_queue: QueueHandle_t,
     pv_buffer: *mut c_void,
-    _x_ticks_to_wait: TickType_t,
+    x_ticks_to_wait: TickType_t,
 ) -> BaseType_t {
     if x_queue.is_null() || pv_buffer.is_null() {
         return pdFAIL;
     }
-    let mut msg = IpcMessage {
-        src: 0,
-        dst: 0,
-        payload: [0; IPC_PAYLOAD],
-        flags: 0,
-    };
-    let ret = unsafe { syscall(Syscall::IpcRecv, x_queue as usize, &mut msg as *mut IpcMessage as usize, 0) };
-    if ret == 0 {
-        unsafe {
-            core::ptr::copy_nonoverlapping(msg.payload.as_ptr(), pv_buffer as *mut u8, IPC_PAYLOAD);
+    loop {
+        let mut msg = IpcMessage {
+            src: 0,
+            dst: 0,
+            payload: [0; IPC_PAYLOAD],
+            flags: 0,
+        };
+        let ret = unsafe { syscall(Syscall::IpcRecv, x_queue as usize, &mut msg as *mut IpcMessage as usize, 0) };
+        if ret == 0 {
+            unsafe {
+                core::ptr::copy_nonoverlapping(msg.payload.as_ptr(), pv_buffer as *mut u8, IPC_PAYLOAD);
+            }
+            return pdPASS;
         }
-        pdPASS
-    } else {
-        pdFAIL
+        if x_ticks_to_wait == 0 {
+            return pdFAIL;
+        }
+        // Bloqueia: cede o processador e repete quando a tarefa for escalonada
+        // novamente (ipc_send define Ready, despertando a tarefa).
+        unsafe { syscall(Syscall::Yield, 0, 0, 0) };
     }
 }
 
@@ -191,29 +197,33 @@ pub extern "C" fn xQueueReceive(
 #[no_mangle]
 pub extern "C" fn xSemaphoreTake(
     x_semaphore: SemaphoreHandle_t,
-    _x_ticks_to_wait: TickType_t,
+    x_ticks_to_wait: TickType_t,
 ) -> BaseType_t {
     if x_semaphore.is_null() {
         return pdFAIL;
     }
-    let mut msg = IpcMessage {
-        src: 0,
-        dst: 0,
-        payload: [0; IPC_PAYLOAD],
-        flags: 0,
-    };
-    let ret = unsafe {
-        syscall(
-            Syscall::IpcRecv,
-            x_semaphore as usize,
-            &mut msg as *mut IpcMessage as usize,
-            0,
-        )
-    };
-    if ret == 0 {
-        pdPASS
-    } else {
-        pdFAIL
+    loop {
+        let mut msg = IpcMessage {
+            src: 0,
+            dst: 0,
+            payload: [0; IPC_PAYLOAD],
+            flags: 0,
+        };
+        let ret = unsafe {
+            syscall(
+                Syscall::IpcRecv,
+                x_semaphore as usize,
+                &mut msg as *mut IpcMessage as usize,
+                0,
+            )
+        };
+        if ret == 0 {
+            return pdPASS;
+        }
+        if x_ticks_to_wait == 0 {
+            return pdFAIL;
+        }
+        unsafe { syscall(Syscall::Yield, 0, 0, 0) };
     }
 }
 
