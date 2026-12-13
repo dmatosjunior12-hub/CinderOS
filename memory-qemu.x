@@ -62,6 +62,20 @@ SECTIONS
         _ekernel_bss = .;
     } > RAM_QEMU
 
+    /* Código de tarefas em modo Usuário */
+    .user.text : ALIGN(16)
+    {
+        *(.user.text .user.text.*);
+    } > RAM_QEMU
+
+    /* Pilhas de tarefas em modo Usuário */
+    .user.stacks (NOLOAD) : ALIGN(16)
+    {
+        _suser_stacks = .;
+        *(.user.stacks .user.stacks.*);
+        _euser_stacks = .;
+    } > RAM_QEMU
+
     /* Pool de Alocação para Stacks e Heaps das Tarefas de Usuário */
     .user.pool (NOLOAD) : ALIGN(4096)
     {

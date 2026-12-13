@@ -98,6 +98,8 @@ pub extern "C" fn xTaskGetTickCount() -> TickType_t {
 }
 
 /// Tarefa dummy para filas: serve apenas como caixa de entrada via IPC.
+/// Linkado na seção .user.text (acesso de U-mode permitido via PMP).
+#[link_section = ".user.text"]
 fn queue_dummy() -> ! {
     loop {
         unsafe { core::arch::asm!("wfi"); }

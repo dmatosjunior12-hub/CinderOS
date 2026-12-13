@@ -67,6 +67,8 @@ impl Task {
 }
 
 /// Handler de saída de tarefa: chama Delete e gira se não morrer.
+/// Linkado na seção .user.text (acesso de U-mode permitido via PMP).
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn task_exit() -> ! {
     unsafe {
@@ -95,6 +97,8 @@ static mut GLOBAL_TICK: u64 = 0;
 struct Stack([usize; 512]);
 
 /// Pool de pilhas estático (uma por slot de tarefa, 2 KB cada, alinhado 16 B).
+/// Linkado na seção .user.stacks (acesso de U-mode permitido via PMP).
+#[link_section = ".user.stacks"]
 static mut TASK_STACKS: [Stack; MAX_TASKS] = [Stack([0; 512]); MAX_TASKS];
 /// mepc da próxima tarefa a ser restaurado (lido pelo trap.S antes do mret).
 #[no_mangle]

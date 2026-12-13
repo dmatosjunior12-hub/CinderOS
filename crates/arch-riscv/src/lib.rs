@@ -23,6 +23,8 @@ extern "C" {
     /// `mepc` da próxima tarefa, definido no kernel e escrito por
     /// `trap_handler` antes da troca de contexto.
     static mut NEXT_MEPC: usize;
+    /// Fim do .bss do kernel, definido pelo linker script.
+    static mut _ekernel_bss: usize;
 }
 
 /// Timer já habilitado (set depois da primeira tarefa).
@@ -162,7 +164,12 @@ impl Arch for RiscvArch {
     }
 
     fn configure_pmp() {
-        // stub: configurar regiões PMP (NAPOT) pendente de alvo concreto.
+        unsafe {
+            let kernel_end = core::ptr::addr_of!(_ekernel_bss) as usize;
+            core::arch::asm!("csrw pmpaddr0, {0}", in(reg) kernel_end >> 2);
+            core::arch::asm!("csrw pmpaddr1, {0}", in(reg) 0x3FFF_FFFF);
+            core::arch::asm!("csrw pmpcfg0, {0}", in(reg) 0x0F00);
+        }
     }
 
     unsafe fn enter_user_mode(_entry: usize, _sp: usize) {

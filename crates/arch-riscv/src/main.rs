@@ -93,6 +93,8 @@ pub extern "C" fn rust_main() -> ! {
 
 /// Tarefa init: loop simples (substituída pelo shell ou por app real depois).
 /// Tarefa init: imprime banner e contador via UART para verificar preempção.
+/// Linkado na seção .user.text (acesso de U-mode permitido via PMP).
+#[link_section = ".user.text"]
 fn init_task() -> ! {
     print_banner();
     let mut counter: usize = 0;
@@ -124,6 +126,8 @@ fn init_task() -> ! {
 }
 
 /// Tarefa idle: prioridade mínima, dorme em wfi até o timer despertar uma tarefa bloqueada.
+/// Linkado na seção .user.text (acesso de U-mode permitido via PMP).
+#[link_section = ".user.text"]
 fn idle_task() -> ! {
     loop {
         unsafe { core::arch::asm!("wfi"); }

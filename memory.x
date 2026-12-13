@@ -105,11 +105,19 @@ SECTIONS
         *(.user.rodata .user.rodata.*);
     } > FLASH_USER
 
+    /* Pilhas de tarefas em modo Usuário */
+    .user.stacks (NOLOAD) : ALIGN(16)
+    {
+        _suser_stacks = .;
+        *(.user.stacks .user.stacks.*);
+        _euser_stacks = .;
+    } > RAM_USER
+
     /* Pool de Alocação para Stacks e Heaps das Tarefas de Usuário */
     .user.pool (NOLOAD) : ALIGN(4096)
     {
         _suser_pool = .;
-        . = . + LENGTH(RAM_USER);
+        . = . + LENGTH(RAM_USER) - 16384;
         _euser_pool = .;
     } > RAM_USER
 }
