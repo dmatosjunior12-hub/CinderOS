@@ -134,7 +134,7 @@ pub const PF_X: u32 = 1;
 pub const PF_W: u32 = 2;
 pub const PF_R: u32 = 4;
 
-/// Tipos de relocação RISC-V.
+/// Tipos de relocação RISC-V (psABI).
 pub const R_RISCV_NONE: u32 = 0;
 pub const R_RISCV_32: u32 = 1;
 pub const R_RISCV_64: u32 = 2;
@@ -142,18 +142,20 @@ pub const R_RISCV_RELATIVE: u32 = 3;
 pub const R_RISCV_COPY: u32 = 4;
 pub const R_RISCV_JUMP_SLOT: u32 = 5;
 pub const R_RISCV_TLS_DTPMOD32: u32 = 6;
-pub const R_RISCV_TLS_DTPREL32: u32 = 7;
-pub const R_RISCV_TLS_TPREL32: u32 = 8;
-pub const R_RISCV_TLS_GD_HI22: u32 = 9;
-pub const R_RISCV_TLS_TPREL_HI22: u32 = 10;
-pub const R_RISCV_TLS_TPREL_LO12_I: u32 = 11;
-pub const R_RISCV_TLS_TPREL_LO12_S: u32 = 12;
+pub const R_RISCV_TLS_DTPREL32: u32 = 8;
+pub const R_RISCV_TLS_TPREL32: u32 = 10;
+pub const R_RISCV_BRANCH: u32 = 16;
+pub const R_RISCV_JAL: u32 = 17;
+pub const R_RISCV_CALL: u32 = 18;
+pub const R_RISCV_PCREL_HI20: u32 = 23;
+pub const R_RISCV_PCREL_LO12_I: u32 = 24;
+pub const R_RISCV_PCREL_LO12_S: u32 = 25;
 
 /// Tipos de relocação ARM.
 pub const R_ARM_NONE: u32 = 0;
 pub const R_ARM_ABS32: u32 = 2;
 pub const R_ARM_REL32: u32 = 3;
-pub const R_ARM_RELATIVE: u32 = 8;
+pub const R_ARM_RELATIVE: u32 = 23;
 
 /// Cabeçalho ELF32.
 #[repr(C)]

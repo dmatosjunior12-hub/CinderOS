@@ -8,7 +8,7 @@
 MEMORY
 {
     /* QEMU virt: RAM em 0x8000_0000 */
-    RAM_QEMU   (rwx) : ORIGIN = 0x8000_0000, LENGTH = 64M
+    RAM_QEMU   (rwx) : ORIGIN = 0x80000000, LENGTH = 64M
 }
 
 /* Símbolos de fronteira */

@@ -33,6 +33,7 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 global_asm!(
     ".option push",
     ".option norelax",
+    ".section .init, \"ax\"",
     ".globl _start",
     "_start:",
     "la gp, __global_pointer$",
