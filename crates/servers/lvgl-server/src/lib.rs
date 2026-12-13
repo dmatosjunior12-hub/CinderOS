@@ -1,8 +1,12 @@
 //! lvgl-server — servidor gráfico LVGL em espaço de usuário.
 //!
 //! Expõe `disp_flush_cb` e `indev_read_cb` do LVGL via IPC, conectando-se ao
-//! servidor `hal-peripherals` (SPI do display / I2C do toque). O LVGL real e
-//! o framebuffer físico são stubs nesta compilação.
+//! servidor `hal-peripherals` (SPI do display / I2C do toque).
+//!
+//! Nesta compilação mantemos um framebuffer estático em memória (320×240,
+//! RGB565) para permitir testes no QEMU sem hardware físico. Quando o
+//! `hal-peripherals` estiver disponível, o flush_cb redireciona para o SPI
+//! via IPC.
 
 #![no_std]
 
@@ -36,23 +40,199 @@ pub struct LvglReq {
     pub arg2: usize, // flags / tempo de espera
 }
 
+/// Resposta LVGL (cabeça do payload de retorno da `IpcMessage`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct LvglResp {
+    pub result: LvglResult,
+    pub arg0: usize,
+    pub arg1: usize,
+}
+
+/// Dimensões do framebuffer estático (QVGA, comum em displays embarcados).
+pub const FB_WIDTH: usize = 320;
+pub const FB_HEIGHT: usize = 240;
+pub const FB_BPP: usize = 2; // RGB565
+
+/// Framebuffer estático (320×240×2 B = 153 600 bytes).
+/// Alocado em .bss do servidor (espaço de usuário, protegido por PMP).
+#[repr(align(16))]
+struct Framebuffer([u8; FB_WIDTH * FB_HEIGHT * FB_BPP]);
+
+static mut FRAMEBUFFER: Framebuffer = Framebuffer([0; FB_WIDTH * FB_HEIGHT * FB_BPP]);
+
+/// Cor de fundo padrão (preto RGB565).
+const BG_COLOR: u16 = 0x0000;
+
+/// Inicializa o framebuffer com uma cor sólida.
+fn fb_fill(color: u16) {
+    unsafe {
+        let lo = color as u8;
+        let hi = (color >> 8) as u8;
+        let mut i = 0;
+        while i < FRAMEBUFFER.0.len() {
+            FRAMEBUFFER.0[i] = lo;
+            FRAMEBUFFER.0[i + 1] = hi;
+            i += 2;
+        }
+    }
+}
+
+/// Desenha um retângulo preenchido no framebuffer.
+fn fb_rect(x0: usize, y0: usize, x1: usize, y1: usize, color: u16) {
+    unsafe {
+        let lo = color as u8;
+        let hi = (color >> 8) as u8;
+        let y_end = y1.min(FB_HEIGHT);
+        let x_end = x1.min(FB_WIDTH);
+        let mut y = y0;
+        while y < y_end {
+            let mut x = x0;
+            while x < x_end {
+                let offset = (y * FB_WIDTH + x) * 2;
+                FRAMEBUFFER.0[offset] = lo;
+                FRAMEBUFFER.0[offset + 1] = hi;
+                x += 1;
+            }
+            y += 1;
+        }
+    }
+}
+
 /// Handler de uma mensagem IPC destinada ao servidor LVGL.
-/// Em produção conecta `disp_flush_cb`/`indev_read_cb` ao `hal-peripherals`; aqui retorna NotReady.
-pub fn handle_ipc(_msg: &IpcMessage) -> KernelResult<IpcMessage> {
-    Err(KernelError::NotReady) // sem LVGL / sem display físico ainda
+/// Deserializa `LvglReq` do payload e processa a operação solicitada.
+pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
+    // O payload começa com um LvglReq (repr(C), 16 bytes).
+    let req: LvglReq = unsafe { core::ptr::read_unaligned(msg.payload.as_ptr() as *const LvglReq) };
+
+    let resp = match req.op {
+        LvglOp::DispFlush => {
+            // arg0 = ponteiro do buffer de pixels, arg1 = comprimento em bytes.
+            // Em produção, enviaria para o hal-peripherals via SPI.
+            // Aqui apenas copia para o framebuffer estático.
+            let buf_ptr = req.arg0 as *const u8;
+            let buf_len = req.arg1;
+            if buf_ptr.is_null() || buf_len == 0 {
+                LvglResp {
+                    result: LvglResult::Denied,
+                    arg0: 0,
+                    arg1: 0,
+                }
+            } else {
+                let copy_len = buf_len.min(unsafe { FRAMEBUFFER.0.len() });
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        buf_ptr,
+                        FRAMEBUFFER.0.as_mut_ptr(),
+                        copy_len,
+                    );
+                }
+                LvglResp {
+                    result: LvglResult::Ok,
+                    arg0: copy_len,
+                    arg1: 0,
+                }
+            }
+        }
+        LvglOp::IndevRead => {
+            // arg0 = ponteiro do buffer de leitura, arg1 = comprimento.
+            // Sem touch físico: retorna sem dados (NotReady).
+            LvglResp {
+                result: LvglResult::NotReady,
+                arg0: 0,
+                arg1: 0,
+            }
+        }
+        LvglOp::LauncherDraw => {
+            // Desenha o launcher inicial no framebuffer.
+            lvgl_launcher_draw();
+            LvglResp {
+                result: LvglResult::Ok,
+                arg0: FB_WIDTH,
+                arg1: FB_HEIGHT,
+            }
+        }
+    };
+
+    // Escreve a resposta no payload da mensagem de retorno.
+    let mut resp_msg = IpcMessage {
+        src: msg.dst,
+        dst: msg.src,
+        payload: [0; 64],
+        flags: 0,
+    };
+    unsafe {
+        core::ptr::write_unaligned(
+            resp_msg.payload.as_mut_ptr() as *mut LvglResp,
+            resp,
+        );
+    }
+    Ok(resp_msg)
 }
 
-/// Callback de flush do display LVGL (stub).
-pub fn lvgl_disp_flush_cb(_buf: *const u8, _len: usize) -> KernelResult<()> {
-    Err(KernelError::NotReady) // shortcut: ligar ao SPI do display via hal-peripherals
+/// Callback de flush do display LVGL.
+/// Copia os pixels do buffer do LVGL para o framebuffer estático.
+pub fn lvgl_disp_flush_cb(buf: *const u8, len: usize) -> KernelResult<()> {
+    if buf.is_null() || len == 0 {
+        return Err(KernelError::Denied);
+    }
+    let copy_len = len.min(unsafe { FRAMEBUFFER.0.len() });
+    unsafe {
+        core::ptr::copy_nonoverlapping(buf, FRAMEBUFFER.0.as_mut_ptr(), copy_len);
+    }
+    Ok(())
 }
 
-/// Callback de leitura de dispositivo de entrada LVGL (stub).
+/// Callback de leitura de dispositivo de entrada LVGL.
+/// Sem touch físico nesta compilação: retorna sem dados.
 pub fn lvgl_indev_read_cb(_buf: *mut u8, _len: usize) -> KernelResult<()> {
-    Err(KernelError::NotReady) // shortcut: ligar ao toque/botões via hal-peripherals
+    Err(KernelError::NotReady)
 }
 
-/// Desenha o launcher inicial (grade de apps, barra de status) (stub).
+/// Desenha o launcher inicial (grade de apps, barra de status) no framebuffer.
 pub fn lvgl_launcher_draw() -> KernelResult<()> {
-    Err(KernelError::NotReady) // shortcut: integrar LVGL real quando houver dependência
+    unsafe {
+        // Limpa a tela com azul escuro (0x001F = azul escuro em RGB565).
+        fb_fill(0x001F);
+
+        // Barra de status (topo, verde escuro).
+        fb_rect(0, 0, FB_WIDTH, 24, 0x0400);
+
+        // Grade de apps: 4 colunas × 3 linhas, ícones amarelos.
+        let icon_w = 60;
+        let icon_h = 60;
+        let gap = 20;
+        let start_x = (FB_WIDTH - (4 * icon_w + 3 * gap)) / 2;
+        let start_y = 60;
+
+        for row in 0..3 {
+            for col in 0..4 {
+                let x0 = start_x + col * (icon_w + gap);
+                let y0 = start_y + row * (icon_h + gap);
+                fb_rect(x0, y0, x0 + icon_w, y0 + icon_h, 0xFFE0); // amarelo
+                // Borda preta ao redor do ícone.
+                fb_rect(x0, y0, x0 + icon_w, y0 + 2, 0x0000);
+                fb_rect(x0, y0, x0 + 2, y0 + icon_h, 0x0000);
+                fb_rect(x0 + icon_w - 2, y0, x0 + icon_w, y0 + icon_h, 0x0000);
+                fb_rect(x0, y0 + icon_h - 2, x0 + icon_w, y0 + icon_h, 0x0000);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Retorna um ponteiro para o framebuffer estático (para leitura direta).
+pub fn framebuffer_ptr() -> *mut u8 {
+    unsafe { FRAMEBUFFER.0.as_mut_ptr() }
+}
+
+/// Retorna o tamanho do framebuffer em bytes.
+pub fn framebuffer_len() -> usize {
+    unsafe { FRAMEBUFFER.0.len() }
+}
+
+/// Inicializa o servidor LVGL (chamado na criação da tarefa do servidor).
+pub fn lvgl_init() -> KernelResult<()> {
+    fb_fill(BG_COLOR);
+    Ok(())
 }
