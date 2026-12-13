@@ -66,11 +66,12 @@ static mut NEXT_SP: usize = 0;
 /// Registra uma tarefa no escalonador. Retorna o PID atribuído.
 pub fn add_task(priority: u8, sp: usize) -> KernelResult<usize> {
     unsafe {
-        let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
-        if pid >= MAX_TASKS {
+        let slot = TASKS.iter().position(|t| t.is_none()).ok_or(KernelError::NoMem)?;
+        let pid = NEXT_PID.load(Ordering::Relaxed);
+        if pid > MAX_TASKS {
             return Err(KernelError::NoMem);
         }
-        let slot = TASKS.iter().position(|t| t.is_none()).ok_or(KernelError::NoMem)?;
+        NEXT_PID.store(pid + 1, Ordering::Relaxed);
         TASKS[slot] = Some(Task::new(pid, priority, sp));
         Ok(pid)
     }
@@ -89,10 +90,8 @@ pub unsafe fn set_current_pid(pid: usize) {
 /// Salva o stack pointer da tarefa atual (chamado pelo `trap_handler` da arch).
 pub unsafe fn save_current_sp(sp: usize) {
     let pid = CURRENT_PID;
-    if let Some(task) = TASKS.iter_mut().find(|t| {
-        t.map(|t| t.pid == pid).unwrap_or(false)
-    }) {
-        task.unwrap().sp = sp;
+    if let Some(task) = TASKS.iter_mut().flatten().find(|t| t.pid == pid) {
+        task.sp = sp;
     }
 }
 
@@ -100,9 +99,9 @@ pub unsafe fn save_current_sp(sp: usize) {
 pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
     let task = TASKS
         .iter_mut()
-        .find(|t| t.map(|t| t.pid == dst).unwrap_or(false))
+        .flatten()
+        .find(|t| t.pid == dst)
         .ok_or(KernelError::InvalidTask)?;
-    let mut task = task.unwrap();
     if task.ipc_len >= IPC_Q {
         return Err(KernelError::NoMem);
     }
@@ -118,9 +117,9 @@ pub unsafe fn ipc_recv(_src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
     let pid = CURRENT_PID;
     let task = TASKS
         .iter_mut()
-        .find(|t| t.map(|t| t.pid == pid).unwrap_or(false))
+        .flatten()
+        .find(|t| t.pid == pid)
         .ok_or(KernelError::InvalidTask)?;
-    let mut task = task.unwrap();
     if task.ipc_len == 0 {
         return Err(KernelError::NotReady);
     }
@@ -135,8 +134,9 @@ pub unsafe fn ipc_recv(_src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
 pub fn task_sp(pid: usize) -> usize {
     unsafe {
         TASKS.iter()
-            .find(|t| t.map(|t| t.pid == pid).unwrap_or(false))
-            .map(|t| t.unwrap().sp)
+            .flatten()
+            .find(|t| t.pid == pid)
+            .map(|t| t.sp)
             .unwrap_or(0)
     }
 }
@@ -154,53 +154,51 @@ pub unsafe fn next_sp() -> usize {
 /// Avança um tick do timer (chamado pelo `trap_handler` na interrupção de timer).
 pub fn tick() {
     unsafe {
-        if let Some(t) = TASKS.iter_mut().find(|t| {
-            t.map(|t| t.state == TaskState::Running && t.pid == CURRENT_PID)
-                .unwrap_or(false)
-        }) {
-            t.unwrap().ticks += 1;
+        let pid = CURRENT_PID;
+        if let Some(t) = TASKS
+            .iter_mut()
+            .flatten()
+            .find(|t| t.pid == pid && t.state == TaskState::Running)
+        {
+            t.ticks += 1;
         }
     }
 }
 
-/// Escolhe a próxima tarefa Ready de maior prioridade (round-robin simplificado).
+/// Escolhe a próxima tarefa Ready de maior prioridade (primeiro em caso de empate).
 pub fn schedule_next() -> usize {
     unsafe {
-        let mut best: Option<usize> = None;
+        let mut best_pid = CURRENT_PID;
+        let mut best_prio: Option<u8> = None;
         for t in TASKS.iter().flatten() {
             if t.state == TaskState::Ready {
-                best = match best {
-                    None => Some(t.pid),
-                    Some(pid) => {
-                        let cur_higher = TASKS
-                            .iter()
-                            .flatten()
-                            .find(|x| x.pid == pid)
-                            .map(|cur| t.priority > cur.priority)
-                            .unwrap_or(false);
-                        if cur_higher {
-                            Some(t.pid)
-                        } else {
-                            Some(pid)
-                        }
-                    }
+                let higher = match best_prio {
+                    None => true,
+                    Some(p) => t.priority > p,
                 };
+                if higher {
+                    best_prio = Some(t.priority);
+                    best_pid = t.pid;
+                }
             }
         }
-        best.unwrap_or(CURRENT_PID)
+        best_pid
     }
 }
 
 /// Dispatcher de syscalls invocado pelo `trap_handler` da arch.
 /// `syscall` é o número da syscall; `a0..a2` os três primeiros argumentos.
-pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
+pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, _a2: usize) -> usize {
     match syscall {
         Syscall::Yield => 0, // a troca de contexto é feita pelo trap_handler
         Syscall::Sleep => {
             let _ = a0;
             0
         }
-        Syscall::Spawn => add_task(a1 as u8, a0).unwrap_or(KernelError::NoMem as usize),
+        Syscall::Spawn => match add_task(a1 as u8, a0) {
+            Ok(pid) => pid, // PID 0 nunca é atribuído (NEXT_PID começa em 1)
+            Err(_) => 0,    // 0 = falha, inequívoco
+        },
         Syscall::IpcSend => {
             let dst = a0;
             // SAFETY: esqueleto single-address-space; o caller é dono do ponteiro

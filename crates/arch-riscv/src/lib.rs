@@ -6,10 +6,14 @@
 
 #![no_std]
 
-use core::arch::asm;
+use core::arch::{asm, global_asm};
 
 use kernel::arch::Arch;
 use syscall_abi::Syscall;
+
+// Monta o vetor de trap em trap.S. Sem isso `trap_entry` fica indefinido e o
+// link do binário falha (o `cargo check` não linka e não detecta).
+global_asm!(include_str!("trap.S"));
 
 pub struct RiscvArch;
 

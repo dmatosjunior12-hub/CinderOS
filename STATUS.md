@@ -14,7 +14,16 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 ## Fase 2 — Isolamento PMP, Syscalls e IPC — CONCLUÍDA (parcialmente)
 - `syscall-abi`: `Syscall` (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind), `IpcMessage` (64 bytes), `KernelError`, `KernelResult`.
 - `SYS_Yield`, `SYS_Sleep`, `SYS_Spawn` funcionais.
-- **Correções nesta sessão:** `SYS_IpcSend`/`SYS_IpcRecv` saíam `NotReady` (stub) — agora leem/escrevem a mensagem no ponteiro de usuário. `trap_handler` não encaminhava os argumentos da syscall (`syscall_handler(s,0,0,0)`) e só tratava `cause == 8`, mas `ecall` em M-mode gera `cause == 11` (o `context_switch` usa `ecall`); agora encaminha argumentos, trata cause 8 e 11, e preserva o retorno da syscall no slot `a0` do frame do usuário (antes era perdido pela recarga de `LOAD_GPREGS`).
+- **Correções nesta sessão (kernel):**
+  - `save_current_sp`/`ipc_send`/`ipc_recv`/`task_sp`/`tick`: usavam `Option::map` + `unwrap` sobre cópia da tarefa, então escritas em `sp`, `ticks`, `ipc_*` e `state` eram perdidas. Agora usam `iter_mut().flatten().find(...)` para mutar a tarefa de verdade.
+  - `add_task`: consumia o PID mesmo quando a tabela estava cheia e só alcançava 7 de 8 tarefas (`NEXT_PID` começava em 1). Agora checa o slot livre antes de reclamar o PID e usa `PID 1..=MAX_TASKS`.
+  - `Spawn`: erro retornava `NoMem` (1), que colide com PID válido 1. Agora retorna `0` no erro (PID 0 nunca é atribuído).
+  - `schedule_next`: era O(n²) com `find` aninhado; agora O(n).
+- **Correções nesta sessão (arch-riscv):**
+  - `trap.S` nunca era montado (sem `global_asm!`) → `trap_entry` indefinido no link. Agora integrado via `global_asm!(include_str!("trap.S"))`.
+  - `trap.S` não avançava `mepc` após `ecall` → o `mret` reexecutava o `ecall` em loop. Agora avança `mepc` em 4 quando a causa é ecall de M-mode.
+  - `_start` não copiava `.data` nem zerava `.bss` → estáticos (incluindo `TASKS`) nasciam com lixo (UB). Agora inicializa ambos via símbolos de `memory.x`.
+  - `trap_handler`: encaminha argumentos da syscall, trata `cause 8` e `11`, preserva retorno no slot `a0` do frame do usuário.
 - PMP de verdade e falha controlada em User Mode dependem de `configure_pmp`/`enter_user_mode` (stubs em `arch-riscv`) — hardware/QEMU necessário.
 
 ## Fase 3 — Camada FreeRTOS + Shell — EM ANDAMENTO

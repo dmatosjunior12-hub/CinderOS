@@ -92,7 +92,19 @@ trap_entry:
     lw   a5,  9 * 4(sp)    /* arg1 */
     lw   a6, 10 * 4(sp)    /* arg2 */
 
+    mv   s0, a0            /* s0 = mcause (callee-saved, sobrevive à call) */
     call trap_handler      /* a0 = novo stack pointer a restaurar */
+
+    /* Avança mepc após ecall para o mret não reexecutar a mesma instrução.
+     * Interrupções não avançam mepc (queremos reexecutar a instrução
+     * interrompida). No esqueleto roda em M-mode, logo ecall => cause 11. */
+    csrr  t0, mepc
+    andi  t1, s0, #0xFFF   /* causa do mcause */
+    li    t2, 11
+    bne   t1, t2, 1f       /* não é ecall de M-mode, pula */
+    addi  t0, t0, 4        /* mepc += 4 (pula o ecall) */
+    csrw  mepc, t0
+1:
 
     mv   sp, a0
     LOAD_GPREGS

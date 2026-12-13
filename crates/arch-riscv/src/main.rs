@@ -9,9 +9,14 @@
 use arch_riscv::RiscvArch;
 use kernel::arch::Arch as _;
 
-// Símbolo exportado pelo linker script `memory.x`: topo da pilha do kernel.
+// Símbolos exportados pelo linker script `memory.x`.
 extern "C" {
     static _kernel_stack_top: usize;
+    static _sikernel_data: usize;
+    static _skernel_data: usize;
+    static _ekernel_data: usize;
+    static _skernel_bss: usize;
+    static _ekernel_bss: usize;
 }
 
 #[panic_handler]
@@ -26,6 +31,18 @@ pub extern "C" fn _start() -> ! {
     // Ponteiro de pilha no topo de RAM_KERNEL (símbolo exportado por memory.x).
     unsafe {
         core::arch::asm!("la sp, {0}", sym _kernel_stack_top);
+    }
+
+    // Copia .data da Flash para a RAM e zera .bss (símbolos de memory.x).
+    // Sem isso, TASKS e outros estáticos nascem com lixo do BSS (UB).
+    unsafe {
+        let src = _sikernel_data as *const u8;
+        let dst = _skernel_data as *mut u8;
+        let count = _ekernel_data - _skernel_data;
+        core::ptr::copy_nonoverlapping(src, dst, count);
+        let bss = _skernel_bss as *mut u8;
+        let bss_count = _ekernel_bss - _skernel_bss;
+        core::ptr::write_bytes(bss, 0, bss_count);
     }
 
     RiscvArch::init();
