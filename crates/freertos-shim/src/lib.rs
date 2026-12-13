@@ -27,8 +27,6 @@ pub type TaskFunction_t = extern "C" fn(*mut c_void);
 /// Faixa de payload de uma mensagem IPC (mesma de `kernel::IPC_Q`/`IpcMessage`).
 const IPC_PAYLOAD: usize = 64;
 
-/// Contador estático de descritores de fila (item 11: não retornar NULL).
-static mut NEXT_QUEUE_ID: usize = 1;
 /// Tamanho do item por descritor de fila (índice = ID − 1). Máx. 16 filas.
 static mut QUEUE_ITEM_SIZE: [usize; 16] = [0; 16];
 
@@ -96,32 +94,35 @@ pub extern "C" fn vTaskDelay(x_ticks_to_delay: TickType_t) {
 }
 
 /// Contador de ticks do sistema.
-/// Atalho: não há `SYS_GetTickCount` no ABI ainda. `shortcut: adicionar
-/// SYS_GetTickCount quando o timer do kernel for programado (set_timer).`
 #[no_mangle]
 pub extern "C" fn xTaskGetTickCount() -> TickType_t {
-    0
+    unsafe { syscall(Syscall::GetTickCount, 0, 0, 0) as TickType_t }
 }
 
-/// Cria uma fila. O descritor é o identificador usado em `xQueueGenericSend`
-/// / `xQueueReceive` (no esqueleto, mapeado para um destino IPC).
-/// Retorna descritor não-nulo (item 11). `shortcut: implementar um servidor
-/// de filas (ou reusar tarefas como filas) quando filas de usuário forem
-/// necessárias.`
+/// Tarefa dummy para filas: serve apenas como caixa de entrada via IPC.
+fn queue_dummy() -> ! {
+    loop {
+        unsafe { core::arch::asm!("wfi"); }
+    }
+}
+
+/// Cria uma fila. Cada fila é uma tarefa dummy (só `wfi`) que serve de caixa
+/// de entrada via IPC. O handle da fila é o PID da tarefa dummy — sem tabela
+/// nova no kernel. Máx. 6 filas (8 tarefas totais − init − idle).
 #[no_mangle]
 pub extern "C" fn xQueueGenericCreate(
     _ux_queue_length: UBaseType_t,
     ux_item_size: u32,
     _uc_queue_type: u8,
 ) -> QueueHandle_t {
-    unsafe {
-        let id = NEXT_QUEUE_ID;
-        if (id - 1) < QUEUE_ITEM_SIZE.len() {
-            QUEUE_ITEM_SIZE[id - 1] = ux_item_size as usize;
-        }
-        NEXT_QUEUE_ID = id + 1;
-        id as *mut c_void
+    let pid = unsafe { syscall(Syscall::Spawn, 0, 0, queue_dummy as *const () as usize) };
+    if pid == 0 {
+        return core::ptr::null_mut();
     }
+    if pid <= QUEUE_ITEM_SIZE.len() {
+        unsafe { QUEUE_ITEM_SIZE[pid - 1] = ux_item_size as usize };
+    }
+    pid as *mut c_void
 }
 
 /// Envia um item para uma fila. Mapeia para `SYS_IPC_SEND`: o descritor da
@@ -159,18 +160,19 @@ pub extern "C" fn xQueueGenericSend(
             copy_len,
         );
     }
-    let ret = unsafe {
-        syscall(
-            Syscall::IpcSend,
-            queue_id,
-            &msg as *const IpcMessage as usize,
-            0,
-        )
-    };
-    if ret == 0 {
-        pdPASS
-    } else {
-        pdFAIL
+    let start = xTaskGetTickCount();
+    loop {
+        let ret = unsafe { syscall(Syscall::IpcSend, queue_id, &msg as *const IpcMessage as usize, 0) };
+        if ret == 0 {
+            return pdPASS;
+        }
+        if _x_ticks_to_wait == 0 {
+            return pdFAIL;
+        }
+        if xTaskGetTickCount().wrapping_sub(start) >= _x_ticks_to_wait {
+            return pdFAIL;
+        }
+        unsafe { syscall(Syscall::Yield, 0, 0, 0) };
     }
 }
 
@@ -192,6 +194,7 @@ pub extern "C" fn xQueueReceive(
             IPC_PAYLOAD
         }
     };
+    let start = xTaskGetTickCount();
     loop {
         let mut msg = IpcMessage {
             src: 0,
@@ -210,8 +213,9 @@ pub extern "C" fn xQueueReceive(
         if x_ticks_to_wait == 0 {
             return pdFAIL;
         }
-        // Bloqueia: cede o processador e repete quando a tarefa for escalonada
-        // novamente (ipc_send define Ready, despertando a tarefa).
+        if xTaskGetTickCount().wrapping_sub(start) >= x_ticks_to_wait {
+            return pdFAIL;
+        }
         unsafe { syscall(Syscall::Yield, 0, 0, 0) };
     }
 }
@@ -225,6 +229,7 @@ pub extern "C" fn xSemaphoreTake(
     if x_semaphore.is_null() {
         return pdFAIL;
     }
+    let start = xTaskGetTickCount();
     loop {
         let mut msg = IpcMessage {
             src: 0,
@@ -244,6 +249,9 @@ pub extern "C" fn xSemaphoreTake(
             return pdPASS;
         }
         if x_ticks_to_wait == 0 {
+            return pdFAIL;
+        }
+        if xTaskGetTickCount().wrapping_sub(start) >= x_ticks_to_wait {
             return pdFAIL;
         }
         unsafe { syscall(Syscall::Yield, 0, 0, 0) };

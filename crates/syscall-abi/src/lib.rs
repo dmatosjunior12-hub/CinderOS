@@ -17,6 +17,7 @@ pub enum Syscall {
     IpcCall = 5,
     IrqBind = 6,
     Invalid = 7,
+    GetTickCount = 8,
 }
 
 /// Mensagem IPC: até 64 bytes, cabe nos registradores sem alocação dinâmica.

@@ -98,6 +98,32 @@ static mut DEFAULT_GP: usize = 0;
 /// Valor padrão de `tp` copiado do contexto de boot (usado nos frames iniciais).
 static mut DEFAULT_TP: usize = 0;
 
+extern "C" {
+    static _kernel_ram_start: usize;
+    static _kernel_ram_end: usize;
+    static _suser_pool: usize;
+    static _euser_pool: usize;
+}
+
+/// Valida que um ponteiro de usuário aponta para uma região legível/gravável
+/// (RAM do kernel ou pool de usuário) e não ultrapassa os limites.
+fn valid_ptr(ptr: usize) -> bool {
+    if ptr == 0 || ptr % 4 != 0 {
+        return false;
+    }
+    let end = match ptr.checked_add(core::mem::size_of::<IpcMessage>()) {
+        Some(e) => e,
+        None => return false,
+    };
+    unsafe {
+        let ks = core::ptr::addr_of!(_kernel_ram_start) as usize;
+        let ke = core::ptr::addr_of!(_kernel_ram_end) as usize;
+        let us = core::ptr::addr_of!(_suser_pool) as usize;
+        let ue = core::ptr::addr_of!(_euser_pool) as usize;
+        (ptr >= ks && end <= ke) || (ptr >= us && end <= ue)
+    }
+}
+
 /// Define os valores padrão de `gp`/`tp` copiados do contexto de boot.
 /// Chamado por `arch-riscv::RiscvArch::init()` (o kernel nunca lê registradores diretamente).
 pub unsafe fn set_task_defaults(gp: usize, tp: usize) {
@@ -189,19 +215,16 @@ pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
     Ok(())
 }
 
-/// Recebe a próxima mensagem IPC da fila da tarefa atual.
-/// Retorna NotReady quando a fila está vazia (sem alterar o estado da tarefa;
-/// o chamador decide se bloqueia ou não).
-pub unsafe fn ipc_recv(_src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
-    let pid = CURRENT_PID;
+/// Recebe a próxima mensagem IPC da fila da tarefa `src` (ou da atual se 0).
+/// Não bloqueia: retorna NotReady quando a fila está vazia.
+pub unsafe fn ipc_recv(src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
+    let pid = if src == 0 { CURRENT_PID } else { src };
     let task = TASKS
         .iter_mut()
         .flatten()
         .find(|t| t.pid == pid)
         .ok_or(KernelError::InvalidTask)?;
     if task.ipc_len == 0 {
-        task.state = TaskState::Blocked;
-        task.sleep_until = 0;
         return Err(KernelError::NotReady);
     }
     *msg = task.ipc_queue[task.ipc_head].ok_or(KernelError::NotReady)?;
@@ -378,14 +401,20 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
                 0
             }
         }
-        Syscall::Spawn => match add_task(a1 as u8, a0, a2) {
-            Ok(pid) => pid, // PID 0 nunca é atribuído (NEXT_PID começa em 1)
-            Err(_) => 0,    // 0 = falha, inequívoco
+        Syscall::Spawn => {
+            if a2 == 0 || a2 % 2 != 0 {
+                return 0;
+            }
+            match add_task(a1 as u8, a0, a2) {
+                Ok(pid) => pid,
+                Err(_) => 0,
+            }
         },
         Syscall::IpcSend => {
+            if !valid_ptr(a1) {
+                return KernelError::Denied as usize;
+            }
             let dst = a0;
-            // SAFETY: esqueleto single-address-space; o caller é dono do ponteiro
-            // e a validação PMP do endereço de usuário fica para o arch concreto.
             let msg = unsafe { core::ptr::read_unaligned(a1 as *const IpcMessage) };
             match unsafe { ipc_send(dst, &msg) } {
                 Ok(()) => 0,
@@ -393,6 +422,9 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             }
         }
         Syscall::IpcRecv => {
+            if !valid_ptr(a1) {
+                return KernelError::Denied as usize;
+            }
             let mut msg = IpcMessage {
                 src: 0,
                 dst: 0,
@@ -401,16 +433,16 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             };
             match unsafe { ipc_recv(a0, &mut msg) } {
                 Ok(()) => {
-                    // SAFETY: mesmo pressuposto de single-address-space acima.
                     unsafe { core::ptr::write_unaligned(a1 as *mut IpcMessage, msg) };
                     0
                 }
                 Err(e) => e as usize,
             }
         }
-        Syscall::IpcCall => KernelError::NotReady as usize, // síncrono (rendezvous) pendente
+        Syscall::IpcCall => KernelError::NotReady as usize,
         Syscall::IrqBind => KernelError::NotReady as usize,
         Syscall::Invalid => KernelError::Denied as usize,
+        Syscall::GetTickCount => global_tick() as usize,
     }
 }
 
