@@ -111,11 +111,10 @@ fn init_task() -> ! {
                 len += 1;
             }
         }
-        digits[len] = b'\n';
-        len += 1;
         for i in (0..len).rev() {
             uart_putc(digits[i]);
         }
+        uart_putc(b'\n');
         counter = counter.wrapping_add(1);
         // Pequeno atraso para não saturar o UART e deixar o timer preemptar.
         for _ in 0..50_000 {

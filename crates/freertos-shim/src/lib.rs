@@ -48,7 +48,7 @@ unsafe fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
     ret
 }
 
-/// Cria uma tarefa. Mapeia para `SYS_SPAWN` (`a0` = stack/sp, `a1` = prioridade).
+/// Cria uma tarefa. Mapeia para `SYS_SPAWN` (`a0` = pv_parameters, `a1` = prioridade).
 /// O endereço de entrada da tarefa (`px_task_code`) é de responsabilidade do
 /// arch ao montar o frame inicial (User Mode ainda é stub em `arch-riscv`).
 #[no_mangle]
@@ -56,14 +56,15 @@ pub extern "C" fn xTaskCreate(
     px_task_code: TaskFunction_t,
     _pc_name: *const c_char,
     _us_stack_depth: u32,
-    _pv_parameters: *mut c_void,
+    pv_parameters: *mut c_void,
     ux_priority: UBaseType_t,
     px_created_task: *mut TaskHandle_t,
 ) -> BaseType_t {
     // `px_task_code` é o ponto de entrada da tarefa; passa como `entry` (a2)
     // para que o kernel configure `mepc` e o `mret` volte para aqui.
+    // `pv_parameters` passa como `pv` (a0) para a tarefa.
     let ret = unsafe {
-        syscall(Syscall::Spawn, 0, ux_priority as usize, px_task_code as usize)
+        syscall(Syscall::Spawn, pv_parameters as usize, ux_priority as usize, px_task_code as usize)
     };
     let ok = ret != 0;
     if ok && !px_created_task.is_null() {
@@ -76,13 +77,10 @@ pub extern "C" fn xTaskCreate(
     }
 }
 
-/// Apaga uma tarefa.
-/// Atalho: não há `SYS_Delete` no ABI de syscalls ainda; a limpeza de stack e
-/// contexto depende do arch + PMP concreto. `shortcut: adicionar SYS_Delete
-/// quando o escalonador precisar realmente destruir tarefas.`
+/// Apaga uma tarefa. NULL (0) = tarefa atual.
 #[no_mangle]
-pub extern "C" fn vTaskDelete(_x_task_to_delete: TaskHandle_t) {
-    let _ = ();
+pub extern "C" fn vTaskDelete(x_task_to_delete: TaskHandle_t) {
+    unsafe { syscall(Syscall::Delete, x_task_to_delete as usize, 0, 0) };
 }
 
 /// Atraso de ticks. Mapeia para `SYS_SLEEP` (`a0` = ticks).

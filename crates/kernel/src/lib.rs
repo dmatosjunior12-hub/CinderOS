@@ -66,9 +66,17 @@ impl Task {
     }
 }
 
-/// Handler de saída de tarefa: se a tarefa retornar, fica aqui girando.
+/// Handler de saída de tarefa: chama Delete e gira se não morrer.
 #[no_mangle]
 pub extern "C" fn task_exit() -> ! {
+    unsafe {
+        core::arch::asm!(
+            "ecall",
+            in("a7") Syscall::Delete as usize,
+            in("a0") current_pid(),
+            options(nostack),
+        );
+    }
     loop {
         core::hint::spin_loop();
     }
@@ -84,10 +92,10 @@ static mut GLOBAL_TICK: u64 = 0;
 /// Pilha alinhada a 16 B (requisito do RISC-V ABI).
 #[repr(align(16))]
 #[derive(Copy, Clone)]
-struct Stack([usize; 256]);
+struct Stack([usize; 512]);
 
-/// Pool de pilhas estático (uma por slot de tarefa, 1 KB cada, alinhado 16 B).
-static mut TASK_STACKS: [Stack; MAX_TASKS] = [Stack([0; 256]); MAX_TASKS];
+/// Pool de pilhas estático (uma por slot de tarefa, 2 KB cada, alinhado 16 B).
+static mut TASK_STACKS: [Stack; MAX_TASKS] = [Stack([0; 512]); MAX_TASKS];
 /// mepc da próxima tarefa a ser restaurado (lido pelo trap.S antes do mret).
 #[no_mangle]
 static mut NEXT_MEPC: usize = 0;
@@ -133,22 +141,19 @@ pub unsafe fn set_task_defaults(gp: usize, tp: usize) {
 
 /// Registra uma tarefa no escalonador. Retorna o PID atribuído.
 /// `entry` é o PC inicial (restaurado como `mepc` no primeiro `mret`).
-pub fn add_task(priority: u8, _sp: usize, entry: usize) -> KernelResult<usize> {
+pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
     unsafe {
         let slot = TASKS.iter().position(|t| t.is_none()).ok_or(KernelError::NoMem)?;
         let pid = NEXT_PID.load(Ordering::Relaxed);
-        if pid > MAX_TASKS {
-            return Err(KernelError::NoMem);
-        }
         NEXT_PID.store(pid + 1, Ordering::Relaxed);
         // Aloca pilha do pool estático; sp aponta para o início do frame (128 B abaixo do topo).
-        let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(256) as usize;
+        let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(512) as usize;
         let frame_start = stack_top - 32 * 4; // 128 bytes abaixo do topo
         // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
         core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize);   // slot 0: ra
         core::ptr::write_unaligned((frame_start + 1 * 4) as *mut usize, DEFAULT_GP); // slot 1: gp
         core::ptr::write_unaligned((frame_start + 2 * 4) as *mut usize, DEFAULT_TP); // slot 2: tp
-        core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, 0);          // slot 8: a0 = pvParameters
+        core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, pv);          // slot 8: a0 = pvParameters
         TASKS[slot] = Some(Task::new(pid, priority, frame_start, entry));
         Ok(pid)
     }
@@ -322,6 +327,28 @@ pub fn global_tick() -> u64 {
     unsafe { GLOBAL_TICK }
 }
 
+/// Remove uma tarefa da tabela (chamada por task_exit / vTaskDelete).
+pub unsafe fn delete_task(pid: usize) -> KernelResult<()> {
+    let pid = if pid == 0 { CURRENT_PID } else { pid };
+    let slot = TASKS
+        .iter()
+        .position(|t| t.as_ref().map_or(false, |t| t.pid == pid))
+        .ok_or(KernelError::InvalidTask)?;
+    TASKS[slot] = None;
+    Ok(())
+}
+
+/// Mata a tarefa atual (chamada por task_exit).
+pub unsafe fn kill_current() {
+    let pid = CURRENT_PID;
+    if let Some(slot) = TASKS
+        .iter()
+        .position(|t| t.as_ref().map_or(false, |t| t.pid == pid))
+    {
+        TASKS[slot] = None;
+    }
+}
+
 /// Escolhe a próxima tarefa Ready de maior prioridade com rodízio.
 /// Escaneia circularmente a partir da tarefa após a atual; entre prioridades
 /// iguais, escolhe a próxima na ordem circular.
@@ -384,6 +411,12 @@ pub fn schedule_next() -> usize {
                 }
             }
         }
+        if best_prio.is_none() {
+            return CURRENT_PID;
+        }
+        if let Some(t) = TASKS.iter_mut().flatten().find(|t| t.pid == best_pid) {
+            t.state = TaskState::Running;
+        }
         best_pid
     }
 }
@@ -443,6 +476,10 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
         Syscall::IrqBind => KernelError::NotReady as usize,
         Syscall::Invalid => KernelError::Denied as usize,
         Syscall::GetTickCount => global_tick() as usize,
+        Syscall::Delete => match unsafe { delete_task(a0) } {
+            Ok(()) => 0,
+            Err(e) => e as usize,
+        },
     }
 }
 

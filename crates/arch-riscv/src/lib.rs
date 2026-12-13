@@ -78,8 +78,8 @@ pub extern "C" fn trap_handler(
             // retorno da syscall para ser restaurado por LOAD_GPREGS ao usuário.
             core::ptr::write_unaligned((tf_sp as *mut usize).add(8), ret);
         } else {
-            // Exceção não-ecall: salva mepc sem avançar (reexecuta a instrução).
-            kernel::save_current_mepc(_mepc);
+            // Exceção não-ecall: tarefa com fault é removida, scheduler pega próxima.
+            kernel::kill_current();
         }
 
         // O trap do RISC-V faz MPIE ← MIE, MIE ← 0 na entrada. Sem restaurar
