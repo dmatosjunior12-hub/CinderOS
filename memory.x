@@ -59,14 +59,14 @@ SECTIONS
     {
         KEEP(*(.init));
         KEEP(*(.trap));
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server*) .kernel.text .kernel.text.*);
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server*) .text .text.*);
+        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *compiler_builtins*) .kernel.text .kernel.text.*);
+        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *compiler_builtins*) .text .text.*);
     } > FLASH_KERNEL
 
     .kernel.rodata : ALIGN(4)
     {
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server*) .kernel.rodata .kernel.rodata.*);
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server*) .rodata .rodata.* .srodata .srodata.*);
+        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *compiler_builtins*) .kernel.rodata .kernel.rodata.*);
+        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *compiler_builtins*) .rodata .rodata.* .srodata .srodata.*);
     } > FLASH_KERNEL
 
     /* Dados inicializados do Microkernel */
@@ -74,8 +74,8 @@ SECTIONS
     {
         __global_pointer$ = . + 0x800;
         _skernel_data = .;
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server*) .kernel.data .kernel.data.*);
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server*) .data .data.* .sdata .sdata.*);
+        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *compiler_builtins*) .kernel.data .kernel.data.*);
+        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *compiler_builtins*) .data .data.* .sdata .sdata.*);
         _ekernel_data = .;
     } > RAM_KERNEL AT > FLASH_KERNEL
 
@@ -85,8 +85,8 @@ SECTIONS
     .kernel.bss (NOLOAD) : ALIGN(4)
     {
         _skernel_bss = .;
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server*) .kernel.bss .kernel.bss.*);
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server*) .bss .bss.* .sbss .sbss.*);
+        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *compiler_builtins*) .kernel.bss .kernel.bss.*);
+        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *compiler_builtins*) .bss .bss.* .sbss .sbss.*);
         *(COMMON);
         _ekernel_bss = .;
     } > RAM_KERNEL
