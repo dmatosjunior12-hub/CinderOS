@@ -177,8 +177,9 @@ pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
         NEXT_PID.store(pid + 1, Ordering::Relaxed);
         // Aloca pilha do pool estático; sp aponta para o início do frame (128 B abaixo do topo).
         let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(1024) as usize;
-        let frame_start = stack_top - 32 * 4; // 128 bytes abaixo do topo
-                                              // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
+        // frame_start = topo da pilha menos o frame de 128 bytes (32 registros x 4 bytes).
+        let frame_start = stack_top - 32 * 4;
+        // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
         core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize); // slot 0: ra
         core::ptr::write_unaligned((frame_start + 1 * 4) as *mut usize, DEFAULT_GP); // slot 1: gp
         core::ptr::write_unaligned((frame_start + 2 * 4) as *mut usize, DEFAULT_TP); // slot 2: tp

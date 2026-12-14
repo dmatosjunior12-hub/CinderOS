@@ -29,11 +29,8 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
   - `_start`: inicializa `.data`/`.bss` via `addr_of!()` (endereços, não conteúdo da memória).
   - `context_switch`: `ecall` com `in("a7") 0` e `lateout("a0") _`.
 - **Pendentes críticos (Fase 2):**
-  - `mepc` por tarefa: aplicado após `trap_handler`, pode valer para tarefa errada se houver troca entre salvar e restaurar (item 6).
-  - Escalonador sem rodízio completo entre prioridades iguais (item 7 parcialmente).
-  - Exceções não-ecall reexecutam em loop; timer/mstatus/mie habilitados, então o escalonador roda.
   - Segurança: `IpcSend` carimba `msg.src` com `current_pid` (item 10 corrigido), mas ainda falta validação PMP de endereços de usuário.
-- PMP de verdade e falha controlada em User Mode dependem de `configure_pmp`/`enter_user_mode` (stubs em `arch-riscv`) — hardware/QEMU necessário.
+- `configure_pmp` implementado (janela UART-only, CLINT negado). `enter_user_mode` continua stub e não é chamado: o `mret` volta em U via `MPP` no `trap_handler`.
 
 ## Fase 3 — Camada FreeRTOS + Shell — IMPLEMENTADA (compilável; runtime depende de hardware)
 - `freertos-shim`: 9 símbolos `#[no_mangle] extern "C"` traduzindo para syscalls via `ecall`. `xTaskCreate` → `SYS_SPAWN`, `vTaskDelay` → `SYS_SLEEP` funcionais; filas/semáforos mapeados para `SYS_IPC_SEND`/`SYS_IPC_RECV`.
@@ -62,11 +59,11 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 
 ## Status honesto — o que está implementado vs pendente
 
-O que está implementado: kernel com scheduler O(1), filas IPC estáticas, syscalls (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind/GetTickCount/Delete), task stack 4 KB, PMP com janela UART-only (CLINT negado), syscalls 8 e 9 mapeadas, stacks rodando em U-mode, `hal-peripherals` como tarefa de boot, `--no-relax` nos rustflags, host tests passando (`cargo test --target host`).
+O que está implementado: kernel com scheduler O(1), filas IPC estáticas, syscalls (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind/GetTickCount/Delete), task stack 4 KB, PMP com janela UART-only (CLINT negado), syscalls 8 e 9 mapeadas, stacks rodando em U-mode, `hal-peripherals` como tarefa de boot, `--no-relax` nos rustflags, `cargo check` passando para `riscv32imac-unknown-none-elf`.
 
 5 débitos reais:
 1. `valid_ptr` acessa RAM do kernel em vez de apenas memória de usuário (linker-symbol `extern` gated por `target_arch` corrige compilação host, mas não valida endereço real).
 2. Trap handler roda na stack da tarefa (4 KB) sem `sscratch` + stack de kernel dedicado — risco de overflow.
 3. `kill_current` pode deixar a tarefa no PC 0 e loopar (task_exit nunca mata de fato).
 4. `panic_handler` está em `.kernel.text` — não está protegido pela separação de seções `.user.*`.
-5. `MAX_TASKS=8` com 3 slots livres; `Spawn` com `a2 == 0` rejeita entrada nula (retorna 0).
+5. `MAX_TASKS=8` é o teto real (3 slots livres para o shim FreeRTOS). `Spawn` com `a2 == 0` rejeita entrada nula (retorna 0) — comportamento desejado, não débito.

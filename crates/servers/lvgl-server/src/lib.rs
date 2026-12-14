@@ -202,8 +202,8 @@ pub fn lvgl_launcher_draw() -> KernelResult<()> {
             for col in 0..4 {
                 let x0 = start_x + col * (icon_w + gap);
                 let y0 = start_y + row * (icon_h + gap);
+                // Borda preta ao redor do ícone.
                 fb_rect(x0, y0, x0 + icon_w, y0 + icon_h, 0xFFE0); // amarelo
-                                                                   // Borda preta ao redor do ícone.
                 fb_rect(x0, y0, x0 + icon_w, y0 + 2, 0x0000);
                 fb_rect(x0, y0, x0 + 2, y0 + icon_h, 0x0000);
                 fb_rect(x0 + icon_w - 2, y0, x0 + icon_w, y0 + icon_h, 0x0000);
