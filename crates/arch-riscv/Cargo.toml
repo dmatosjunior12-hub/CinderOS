@@ -8,3 +8,4 @@ kernel = { path = "../kernel" }
 syscall-abi = { path = "../syscall-abi" }
 servers-lvgl-server = { path = "../servers/lvgl-server" }
 servers-vfs-server = { path = "../servers/vfs-server" }
+servers-hal-peripherals = { path = "../servers/hal-peripherals" }

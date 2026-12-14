@@ -6,7 +6,7 @@
 
 #![no_std]
 
-use syscall_abi::{IpcMessage, KernelError, KernelResult};
+use syscall_abi::{IpcMessage, KernelError, KernelResult, Syscall};
 
 /// Operação de periférico transportada no payload de uma `IpcMessage`.
 #[repr(u8)]
@@ -53,4 +53,39 @@ pub fn uart_write_byte(_byte: u8) -> KernelResult<()> {
 /// Escreve uma string no UART (stub).
 pub fn uart_write_str(_s: &str) -> KernelResult<()> {
     Err(KernelError::NotReady) // shortcut: idem uart_write_byte
+}
+
+/// Faixa de syscall para o kernel (roda em .user.text, acesso de U-mode permitido via PMP).
+#[link_section = ".user.text"]
+fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
+    let ret: usize;
+    unsafe {
+        core::arch::asm!(
+            "ecall",
+            in("a7") n as usize,
+            in("a0") a0,
+            in("a1") a1,
+            in("a2") a2,
+            lateout("a0") ret,
+            options(nostack),
+        );
+    }
+    ret
+}
+
+/// Entry point da tarefa servidor de periféricos.
+/// Loop: recebe IPC, processa via `handle_ipc`, responde, faz Yield.
+#[link_section = ".user.text"]
+#[no_mangle]
+pub extern "C" fn hal_peripherals_entry() -> ! {
+    loop {
+        let mut msg = IpcMessage { src: 0, dst: 0, payload: [0; 64], flags: 0 };
+        let ret = syscall(Syscall::IpcRecv, 0, &mut msg as *mut IpcMessage as usize, 0);
+        if ret == 0 {
+            if let Ok(resp) = handle_ipc(&msg) {
+                syscall(Syscall::IpcSend, msg.src, &resp as *const IpcMessage as usize, 0);
+            }
+        }
+        syscall(Syscall::Yield, 0, 0, 0);
+    }
 }
