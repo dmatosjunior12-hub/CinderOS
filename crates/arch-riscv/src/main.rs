@@ -108,7 +108,7 @@ pub extern "C" fn rust_main() -> ! {
             init_pid,
             Region {
                 base: 0x1000_0000,
-                top: 0x1000_0100,
+                top: 0x1000_1000, // janela de 4 KiB (grain PMP); UART NS16550 usa só 8 B
                 r: true,
                 w: true,
                 x: false,

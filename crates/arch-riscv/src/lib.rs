@@ -244,11 +244,11 @@ impl Arch for RiscvArch {
             let us = core::ptr::addr_of!(_suser_start) as usize;
             let ue = core::ptr::addr_of!(_kernel_ram_end) as usize;
             // pmpaddr0: [0, 0x1000_0000) OFF (abaixo da RAM do QEMU, nega tudo lá)
-            // pmpaddr1: [0x1000_0000, 0x1000_0100) TOR RW (janela UART do QEMU virt)
+            // pmpaddr1: [0x1000_0000, 0x1000_1000) TOR RW (janela UART 4 KiB, grain PMP)
             // pmpaddr2: OFF
             // pmpaddr3: [_suser_start, _kernel_ram_end) TOR RWX (janela de usuário)
             core::arch::asm!("csrw pmpaddr0, {0}", in(reg) 0x1000_0000usize >> 2);
-            core::arch::asm!("csrw pmpaddr1, {0}", in(reg) 0x1000_0100usize >> 2);
+            core::arch::asm!("csrw pmpaddr1, {0}", in(reg) 0x1000_1000usize >> 2);
             core::arch::asm!("csrw pmpaddr2, {0}", in(reg) us >> 2);
             core::arch::asm!("csrw pmpaddr3, {0}", in(reg) ue >> 2);
             // e0 OFF | e1 TOR RW (UART) | e2 OFF | e3 TOR RWX (janela de usuário)
@@ -318,9 +318,14 @@ fn encode_pmp(regions: &[Region; 4]) -> ([usize; 8], usize, usize) {
     let mut cfg1: usize = 0;
 
     for (i, region) in regions.iter().enumerate() {
-        addrs[2 * i] = region.base >> 2;
-        addrs[2 * i + 1] = region.top >> 2;
-        if region.top > region.base {
+        // Grain PMP = 4 KiB (QEMU virt e ESP32-C3/C6): o hardware zera os bits
+        // baixos de pmpaddr. Base p/ baixo e topo p/ CIMA, senão a cauda da
+        // última página é negada (uma janela MMIO de 256 B virava região vazia).
+        let base = region.base & !0xFFF;
+        let top = region.top.saturating_add(0xFFF) & !0xFFF;
+        addrs[2 * i] = base >> 2;
+        addrs[2 * i + 1] = top >> 2;
+        if top > base {
             let p: usize = (region.r as usize)
                 | (region.w as usize) << 1
                 | (region.x as usize) << 2

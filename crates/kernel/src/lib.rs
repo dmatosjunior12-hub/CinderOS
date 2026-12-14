@@ -168,6 +168,8 @@ extern "C" {
     static _suser_text: u8;
     /// Fim da seção .user.text (código executável de tarefas).
     static _euser_text: u8;
+    /// Fim da seção .user.rodata (incluída na região PMP RX da tarefa).
+    static _euser_rodata: u8;
     /// Início da seção .user.bss (dados não inicializados de tarefas/servidores).
     static _suser_bss: u8;
     /// Fim da seção .user.bss.
@@ -176,6 +178,8 @@ extern "C" {
     static _kernel_ram_end: u8;
     /// Início da RAM do kernel (fronteira inferior da memória protegida).
     static _kernel_ram_start: u8;
+    /// Fim da área protegida do kernel em RAM (após .kernel.stack), 4 KiB.
+    static _kernel_prot_end: u8;
 }
 
 /// Valida que um ponteiro de usuário aponta para uma região dentro dos dados
@@ -209,7 +213,9 @@ pub fn valid_user_ptr(ptr: usize, len: usize) -> bool {
     {
         unsafe {
             let kern_start = core::ptr::addr_of!(_kernel_ram_start) as usize;
-            let kern_end = core::ptr::addr_of!(_kernel_ram_end) as usize;
+            // _kernel_prot_end, NÃO _kernel_ram_end: no QEMU _kernel_ram_end é o
+            // fim dos 64 MiB e rejeitaria stacks/bss de usuário (todo IPC morria).
+            let kern_end = core::ptr::addr_of!(_kernel_prot_end) as usize;
             // Rejeita ponteiros que sobrepõem a RAM do kernel.
             if ptr < kern_end && end > kern_start {
                 return false;
@@ -298,7 +304,7 @@ pub fn task_regions(pid: usize) -> [Region; 4] {
         [
             Region {
                 base: user_start(),
-                top: user_text_end(),
+                top: user_rodata_end(),
                 r: true,
                 w: false,
                 x: true,
@@ -333,6 +339,18 @@ pub fn user_text_end() -> usize {
     #[cfg(target_arch = "riscv32")]
     {
         unsafe { core::ptr::addr_of!(_euser_text) as usize }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
+    }
+}
+
+/// Fim da seção `.user.rodata` (constantes/strings de tarefas).
+pub fn user_rodata_end() -> usize {
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe { core::ptr::addr_of!(_euser_rodata) as usize }
     }
     #[cfg(not(target_arch = "riscv32"))]
     {
@@ -446,6 +464,7 @@ pub unsafe fn ipc_send(dst: usize, msg: &IpcMessage) -> KernelResult<()> {
     }
     let mut msg = *msg;
     msg.src = src;
+    msg.dst = dst; // não confiar no campo dst montado pelo remetente
     let slot = (task.ipc_head + task.ipc_len) % IPC_Q;
     task.ipc_queue[slot] = Some(msg);
     task.ipc_len += 1;
@@ -677,12 +696,18 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             if a0 == 0 {
                 0
             } else {
-                unsafe { block_current(global_tick() + a0 as u64) };
+                unsafe { block_current(global_tick().wrapping_add(a0 as u64)) };
                 0
             }
         }
         Syscall::Spawn => {
-            if a2 == 0 || a2 % 2 != 0 {
+            // Em rv32 o entry precisa estar dentro de .user.text; sem isto uma
+            // tarefa spawna código em qualquer endereço par (inclusive kernel).
+            #[cfg(target_arch = "riscv32")]
+            let entry_ok = a2 >= user_start() && a2 < user_text_end() && a2 % 2 == 0;
+            #[cfg(not(target_arch = "riscv32"))]
+            let entry_ok = a2 != 0 && a2 % 2 == 0;
+            if !entry_ok {
                 return 0;
             }
             match add_task(a1 as u8, a0, a2) {
@@ -735,10 +760,20 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
         Syscall::IrqBind => KernelError::NotReady as usize,
         Syscall::Invalid => KernelError::Denied as usize,
         Syscall::GetTickCount => global_tick() as usize,
-        Syscall::Delete => match unsafe { delete_task(a0) } {
-            Ok(()) => 0,
-            Err(e) => e as usize,
-        },
+        Syscall::Delete => {
+            // Só a própria tarefa ou quem a criou pode deletá-la (a idle já é
+            // protegida em delete_task). Sem isto qualquer tarefa matava servidores.
+            let me = unsafe { CURRENT_PID };
+            let allowed = a0 == 0 || a0 == me
+                || unsafe { TASKS.iter().flatten().any(|t| t.pid == a0 && t.owner == me) };
+            if !allowed {
+                return KernelError::Denied as usize;
+            }
+            match unsafe { delete_task(a0) } {
+                Ok(()) => 0,
+                Err(e) => e as usize,
+            }
+        }
     }
 }
 

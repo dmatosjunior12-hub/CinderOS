@@ -63,6 +63,12 @@ SECTIONS
         _kernel_stack_top = .;
     } > RAM_QEMU
 
+    /* Fim da área protegida do kernel (texto+rodata+data+bss+pilha do kernel),
+       alinhado a 4 KiB (grain do PMP). Usado por valid_user_ptr().
+       NÃO confundir com _kernel_ram_end (= fim dos 64 MiB no QEMU). */
+    . = ALIGN(4096);
+    _kernel_prot_end = .;
+
     /* Código de tarefas em modo Usuário — vem antes de _suser_start para
        garantir _suser_text < _euser_text (região PMP válida). */
     .user.text : ALIGN(16)
@@ -73,6 +79,9 @@ SECTIONS
         *servers_lvgl_server*(.text .text.*);
         *servers_hal_peripherals*(.text .text.*);
         *servers_vfs_server*(.text .text.*);
+        /* Grain PMP = 4 KiB: sem alinhar o topo, a última página parcial
+           da seção é negada pelo hardware (pmpaddr trunca p/ baixo). */
+        . = ALIGN(4096);
         _euser_text = .;
     } > RAM_QEMU
 
@@ -87,6 +96,8 @@ _suser_start = .;
         *servers_lvgl_server*(.rodata .rodata.*);
         *servers_hal_peripherals*(.rodata .rodata.*);
         *servers_vfs_server*(.rodata .rodata.*);
+        . = ALIGN(4096);
+        _euser_rodata = .;
     } > RAM_QEMU
 
     .user.bss (NOLOAD) : ALIGN(16)
@@ -97,14 +108,16 @@ _suser_start = .;
         *servers_lvgl_server*(.bss .bss.* .sbss .sbss.*);
         *servers_hal_peripherals*(.bss .bss.* .sbss .sbss.*);
         *servers_vfs_server*(.bss .bss.* .sbss .sbss.*);
+        . = ALIGN(4096);
         _euser_bss = .;
     } > RAM_QEMU
 
     /* Pilhas de tarefas em modo Usuário */
-    .user.stacks (NOLOAD) : ALIGN(16)
+    .user.stacks (NOLOAD) : ALIGN(4096)
     {
         _suser_stacks = .;
         *(.user.stacks .user.stacks.*);
+        . = ALIGN(4096);
         _euser_stacks = .;
     } > RAM_QEMU
 

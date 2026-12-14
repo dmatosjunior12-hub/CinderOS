@@ -98,17 +98,23 @@ SECTIONS
         _kernel_stack_top = .;
     } > RAM_KERNEL
 
+    /* Fim da área protegida do kernel, alinhado a 4 KiB (grain do PMP). */
+    . = ALIGN(4096);
+    _kernel_prot_end = .;
+
     . = ALIGN(4096);
     _suser_start = .;
 
     /* Código e dados dos Servidores em Espaço de Usuário */
     .user.text : ALIGN(16)
     {
+        _suser_text = .;
         *compiler_builtins*(.text .text.*);
         *(.user.text .user.text.*);
         *servers_lvgl_server*(.text .text.*);
         *servers_hal_peripherals*(.text .text.*);
         *servers_vfs_server*(.text .text.*);
+        . = ALIGN(4096);
         _euser_text = .;
     } > FLASH_USER
 
@@ -119,6 +125,8 @@ SECTIONS
         *servers_lvgl_server*(.rodata .rodata.*);
         *servers_hal_peripherals*(.rodata .rodata.*);
         *servers_vfs_server*(.rodata .rodata.*);
+        . = ALIGN(4096);
+        _euser_rodata = .;
     } > FLASH_USER
 
     /* Pool de Alocação para Stacks e Heaps das Tarefas de Usuário */
@@ -137,14 +145,16 @@ SECTIONS
         *servers_lvgl_server*(.bss .bss.* .sbss .sbss.*);
         *servers_hal_peripherals*(.bss .bss.* .sbss .sbss.*);
         *servers_vfs_server*(.bss .bss.* .sbss .sbss.*);
+        . = ALIGN(4096);
         _euser_bss = .;
     } > RAM_USER
 
     /* Pilhas de tarefas em modo Usuário */
-    .user.stacks (NOLOAD) : ALIGN(16)
+    .user.stacks (NOLOAD) : ALIGN(4096)
     {
         _suser_stacks = .;
         *(.user.stacks .user.stacks.*);
+        . = ALIGN(4096);
         _euser_stacks = .;
     } > RAM_USER
 }
