@@ -326,12 +326,19 @@ pub struct VfsDirEntry {
 
 /// Handler de uma mensagem IPC destinada ao servidor de VFS.
 pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
-    let req: VfsReq = unsafe { core::ptr::read_unaligned(msg.payload.as_ptr() as *const VfsReq) };
+    // O payload vem de outra tarefa: NUNCA decodificá-lo como VfsReq/VfsOp, pois
+    // um byte de op inválido cria discriminante de enum inválido (UB em Rust).
+    // Layout repr(C): op@0, arg0@Nb, arg1@2Nb, arg2@3Nb (N = size_of::<usize>()).
+    let sz = core::mem::size_of::<usize>();
+    let rd = |off: usize| unsafe {
+        core::ptr::read_unaligned(msg.payload.as_ptr().add(off) as *const usize)
+    };
+    let (op, arg0, arg1, _arg2) = (msg.payload[0], rd(sz), rd(2 * sz), rd(3 * sz));
 
-    let resp = match req.op {
-        VfsOp::Open => {
+    let resp = match op {
+        1 /*Open*/ => {
             // arg0 = ponteiro do caminho (não usamos diretamente, usamos arg1 como índice)
-            match vfs_open(req.arg1 as _, 0) {
+            match vfs_open(arg1 as _, 0) {
                 Ok(fd) => VfsResp {
                     result: VfsResult::Ok,
                     arg0: fd,
@@ -344,9 +351,9 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                 },
             }
         }
-        VfsOp::Read => {
+        2 /*Read*/ => {
             // arg0 = fd, arg1 = ponteiro do buffer, arg2 = comprimento
-            let fd = req.arg0;
+            let fd = arg0;
             if fd >= MAX_OPEN_FILES {
                 VfsResp {
                     result: VfsResult::Denied,
@@ -354,7 +361,6 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                     arg1: 0,
                 }
             } else {
-                // Copia dados para o buffer do chamador via ponteiro (arg1).
                 unsafe {
                     let of = &OPEN_FILES[fd];
                     if of.file_index == usize::MAX {
@@ -366,9 +372,9 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                     } else {
                         let entry = &FILES[of.file_index];
                         let remaining = entry.size.saturating_sub(of.offset);
-                        let copy_len = req.arg1.min(remaining).min(64); // limitar a 64 bytes por mensagem
-                                                                        // Nota: não podemos escrever diretamente na memória do chamador
-                                                                        // sem validar PMP. Aqui retornamos o tamanho disponível.
+                        let copy_len = arg1.min(remaining).min(64); // limitar a 64 bytes por mensagem
+                        // Nota: não podemos escrever diretamente na memória do chamador
+                        // sem validar PMP. Aqui retornamos o tamanho disponível.
                         let _ = entry;
                         VfsResp {
                             result: VfsResult::Ok,
@@ -379,14 +385,14 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                 }
             }
         }
-        VfsOp::Write => VfsResp {
+        3 /*Write*/ => VfsResp {
             result: VfsResult::NotReady,
             arg0: 0,
             arg1: 0,
         },
-        VfsOp::Stat => {
+        4 /*Stat*/ => {
             // arg0 = ponteiro do caminho (simplificado: usa arg1 como índice)
-            match vfs_stat(&[req.arg1 as u8]) {
+            match vfs_stat(&[arg1 as u8]) {
                 Ok(st) => VfsResp {
                     result: VfsResult::Ok,
                     arg0: st.size,
@@ -399,12 +405,12 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                 },
             }
         }
-        VfsOp::Readdir => VfsResp {
+        5 /*Readdir*/ => VfsResp {
             result: VfsResult::NotReady,
             arg0: 0,
             arg1: 0,
         },
-        VfsOp::Close => match vfs_close(req.arg0) {
+        6 /*Close*/ => match vfs_close(arg0) {
             Ok(()) => VfsResp {
                 result: VfsResult::Ok,
                 arg0: 0,
@@ -415,6 +421,11 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                 arg0: e as usize,
                 arg1: 0,
             },
+        },
+        _ => VfsResp {
+            result: VfsResult::Denied,
+            arg0: 0,
+            arg1: 0,
         },
     };
 

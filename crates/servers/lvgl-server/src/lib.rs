@@ -105,36 +105,45 @@ fn fb_rect(x0: usize, y0: usize, x1: usize, y1: usize, color: u16) {
 /// Handler de uma mensagem IPC destinada ao servidor LVGL.
 /// Deserializa `LvglReq` do payload e processa a operação solicitada.
 pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
-    // O payload começa com um LvglReq (repr(C), 16 bytes).
-    let req: LvglReq = unsafe { core::ptr::read_unaligned(msg.payload.as_ptr() as *const LvglReq) };
+    // O payload vem de outra tarefa: NUNCA decodificá-lo como LvglReq/LvglOp, pois
+    // um byte de op inválido cria discriminante de enum inválido (UB em Rust).
+    // Layout repr(C): op@0, arg0@Nb, arg1@2Nb, arg2@3Nb (N = size_of::<usize>()).
+    let sz = core::mem::size_of::<usize>();
+    let rd = |off: usize| unsafe {
+        core::ptr::read_unaligned(msg.payload.as_ptr().add(off) as *const usize)
+    };
+    let (op, arg0, arg1, _arg2) = (msg.payload[0], rd(sz), rd(2 * sz), rd(3 * sz));
+    let _ = arg0;
 
-    let resp = match req.op {
-        LvglOp::DispFlush => {
-            // arg0 = ponteiro do buffer de pixels, arg1 = comprimento em bytes.
-            // Em produção, enviaria para o hal-peripherals via SPI.
-            // Aqui apenas copia para o framebuffer estático.
-            let buf_ptr = req.arg0 as *const u8;
-            let buf_len = req.arg1;
-            if buf_ptr.is_null() || buf_len == 0 {
+    let resp = match op {
+        1 /*DispFlush*/ => {
+            // O payload IPC é a única fonte confiável: NUNCA desreferenciar arg0
+            // (ponteiro no espaço do cliente) neste servidor. Pixels vêm inline
+            // após o header LvglReq; um flush maior usa várias mensagens.
+            let hdr = core::mem::size_of::<LvglReq>();
+            let n = arg1.min(msg.payload.len() - hdr);
+            if n == 0 {
                 LvglResp {
                     result: LvglResult::Denied,
                     arg0: 0,
                     arg1: 0,
                 }
             } else {
-                let copy_len = buf_len.min(unsafe { FRAMEBUFFER.0.len() });
                 unsafe {
-                    core::ptr::copy_nonoverlapping(buf_ptr, FRAMEBUFFER.0.as_mut_ptr(), copy_len);
+                    core::ptr::copy_nonoverlapping(
+                        msg.payload.as_ptr().add(hdr),
+                        FRAMEBUFFER.0.as_mut_ptr(),
+                        n,
+                    );
                 }
                 LvglResp {
                     result: LvglResult::Ok,
-                    arg0: copy_len,
+                    arg0: n,
                     arg1: 0,
                 }
             }
         }
-        LvglOp::IndevRead => {
-            // arg0 = ponteiro do buffer de leitura, arg1 = comprimento.
+        2 /*IndevRead*/ => {
             // Sem touch físico: retorna sem dados (NotReady).
             LvglResp {
                 result: LvglResult::NotReady,
@@ -142,7 +151,7 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                 arg1: 0,
             }
         }
-        LvglOp::LauncherDraw => {
+        3 /*LauncherDraw*/ => {
             // Desenha o launcher inicial no framebuffer.
             lvgl_launcher_draw();
             LvglResp {
@@ -151,6 +160,11 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                 arg1: FB_HEIGHT,
             }
         }
+        _ => LvglResp {
+            result: LvglResult::Denied,
+            arg0: 0,
+            arg1: 0,
+        },
     };
 
     // Escreve a resposta no payload da mensagem de retorno.
