@@ -23,6 +23,8 @@ extern "C" {
     static _ekernel_bss: u8;
     static _suser_stacks: u8;
     static _euser_stacks: u8;
+    static _suser_bss: u8;
+    static _euser_bss: u8;
 }
 
 #[panic_handler]
@@ -70,6 +72,12 @@ pub extern "C" fn rust_main() -> ! {
         let stacks_count = core::ptr::addr_of!(_euser_stacks) as usize
             - core::ptr::addr_of!(_suser_stacks) as usize;
         core::ptr::write_bytes(stacks, 0, stacks_count);
+
+        // Zera .user.bss (framebuffer, FILES, etc.) para não nascer com lixo.
+        let ubss = core::ptr::addr_of!(_suser_bss) as *mut u8;
+        let ubss_count = core::ptr::addr_of!(_euser_bss) as usize
+            - core::ptr::addr_of!(_suser_bss) as usize;
+        core::ptr::write_bytes(ubss, 0, ubss_count);
     }
 
     RiscvArch::init();
@@ -83,8 +91,8 @@ pub extern "C" fn rust_main() -> ! {
         Err(_) => loop { core::hint::spin_loop(); },
     };
     let _idle_pid = kernel::add_task(0, 0, idle_task as *const () as usize);
-let _lvgl_pid = kernel::add_task(1, 0, lvgl_server_entry as *const () as usize);
-let _vfs_pid = kernel::add_task(1, 0, vfs_server_entry as *const () as usize);
+    let _lvgl_pid = kernel::add_task(1, 0, lvgl_server_entry as *const () as usize);
+    let _vfs_pid = kernel::add_task(1, 0, vfs_server_entry as *const () as usize);
 
     // Arma o timer. MPIE será setado no trap_handler antes de cada mret.
     RiscvArch::set_timer(kernel::TICK_MS);
@@ -146,6 +154,7 @@ fn idle_task() -> ! {
     }
 }
 
+#[link_section = ".user.text"]
 fn uart_putc(byte: u8) {
     // NS16550 no QEMU virt: endereço 0x1000_0000.
     // THR (offset 0) e LSR (offset 5); bit 5 do LSR = THRE (fila de transmissão vazia).
@@ -165,9 +174,11 @@ fn uart_putc(byte: u8) {
     }
 }
 
+#[link_section = ".user.text"]
 fn print_banner() {
-    let banner = b"rust-microkernel-os: fase 1 (trait Arch + syscall-abi) pronto\n";
-    for &b in banner {
+    #[link_section = ".user.rodata"]
+    static BANNER: [u8; 62] = *b"rust-microkernel-os: fase 1 (trait Arch + syscall-abi) pronto\n";
+    for &b in BANNER.iter() {
         uart_putc(b);
     }
 }

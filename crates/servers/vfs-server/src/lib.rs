@@ -87,6 +87,7 @@ static mut FILE_COUNT: usize = 0;
 fn ramfs_init() {
     unsafe {
         FILE_COUNT = 0;
+        for f in OPEN_FILES.iter_mut() { f.file_index = usize::MAX; }
 
         // Arquivo de texto de exemplo.
         add_file(b"hello.txt", b"Ola, CinderOS! Este eh um arquivo de teste no VFS.\n");

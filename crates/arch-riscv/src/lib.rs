@@ -167,9 +167,10 @@ impl Arch for RiscvArch {
     fn configure_pmp() {
         unsafe {
             let kernel_end = core::ptr::addr_of!(_ekernel_bss) as usize;
-            core::arch::asm!("csrw pmpaddr0, {0}", in(reg) kernel_end >> 2);
-            core::arch::asm!("csrw pmpaddr1, {0}", in(reg) 0x3FFF_FFFF);
-            core::arch::asm!("csrw pmpcfg0, {0}", in(reg) 0x0F00);
+            core::arch::asm!("csrw pmpaddr0, {0}", in(reg) 0x0800_0000);
+            core::arch::asm!("csrw pmpaddr1, {0}", in(reg) kernel_end >> 2);
+            core::arch::asm!("csrw pmpaddr2, {0}", in(reg) 0x3FFF_FFFF);
+            core::arch::asm!("csrw pmpcfg0, {0}", in(reg) 0x000F_080B);
         }
     }
 
