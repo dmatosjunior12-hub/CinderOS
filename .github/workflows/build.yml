@@ -43,25 +43,26 @@ jobs:
 
       - name: boot no QEMU (banner + contador)
         run: |
-          set -x
-          command -v qemu-system-riscv32
-          qemu-system-riscv32 --version || true
-          ls -la target/riscv32imac-unknown-none-elf/release/arch-riscv
-          $(find "$(rustc --print sysroot)" -name llvm-readelf | head -1) -h \
-              target/riscv32imac-unknown-none-elf/release/arch-riscv | head -20
-          rm -f boot.log qemu.err
           set +e
-          timeout 20 qemu-system-riscv32 -machine virt -bios none -display none \
+          QEMU=$(command -v qemu-system-riscv32)
+          echo "QEMU=$QEMU"
+          [ -n "$QEMU" ] || { echo "FAIL: qemu-system-riscv32 ausente no PATH"; exit 1; }
+          "$QEMU" --version
+          ELF=target/riscv32imac-unknown-none-elf/release/arch-riscv
+          ls -la "$ELF"
+          readelf -h "$ELF" | head -20
+          rm -f boot.log qemu.err
+          timeout 20 "$QEMU" -machine virt -bios none -display none \
               -monitor none -serial file:boot.log \
-              -kernel target/riscv32imac-unknown-none-elf/release/arch-riscv \
-              2> qemu.err
+              -kernel "$ELF" 2> qemu.err
           rc=$?
-          set -e
           echo "qemu exit code: $rc"
           echo "--- qemu.err ---"; cat qemu.err
           echo "--- boot.log ---"; cat -v boot.log 2>/dev/null | head -40
-          tr -d '\r' < boot.log 2>/dev/null | grep -q "rust-microkernel-os" || { echo "FAIL: banner ausente (rc=$rc)"; exit 1; }
-          tr -d '\r' < boot.log 2>/dev/null | grep -qE '^[0-9]+$' || { echo "FAIL: contador ausente (rc=$rc)"; exit 1; }
+          tr -d '\r' < boot.log 2>/dev/null | grep -q "rust-microkernel-os" \
+            || { echo "FAIL: banner ausente (rc=$rc)"; exit 1; }
+          tr -d '\r' < boot.log 2>/dev/null | grep -qE '^[0-9]+$' \
+            || { echo "FAIL: contador ausente (rc=$rc)"; exit 1; }
 
       - name: testes de host (kernel)
         if: always()
