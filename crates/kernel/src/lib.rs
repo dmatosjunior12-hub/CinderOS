@@ -174,6 +174,8 @@ extern "C" {
     static _euser_bss: u8;
     /// Fim da RAM do kernel, definido pelo linker script.
     static _kernel_ram_end: u8;
+    /// Início da RAM do kernel (fronteira inferior da memória protegida).
+    static _kernel_ram_start: u8;
 }
 
 /// Valida que um ponteiro de usuário aponta para uma região dentro dos dados
@@ -192,6 +194,29 @@ fn valid_own(ptr: usize, len: usize) -> bool {
             ptr >= t.data.base && end <= t.data.top
         })
     }
+}
+
+/// Valida que um ponteiro aponta para memória de usuário (não sobrepõe a RAM do kernel).
+/// Primeira camada de validação antes de acessar memória via syscall.
+pub fn valid_user_ptr(ptr: usize, len: usize) -> bool {
+    if ptr == 0 || ptr % 4 != 0 {
+        return false;
+    }
+    let Some(end) = ptr.checked_add(len) else {
+        return false;
+    };
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe {
+            let kern_start = core::ptr::addr_of!(_kernel_ram_start) as usize;
+            let kern_end = core::ptr::addr_of!(_kernel_ram_end) as usize;
+            // Rejeita ponteiros que sobrepõem a RAM do kernel.
+            if ptr < kern_end && end > kern_start {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Define os valores padrão de `gp`/`tp` copiados do contexto de boot.
@@ -554,13 +579,15 @@ pub unsafe fn delete_task(pid: usize) -> KernelResult<()> {
 }
 
 /// Mata a tarefa atual (chamada por task_exit).
+/// Marca como Zombie para limpeza ordenada pelo escalonador (evita reuso imediato do slot/PID).
 pub unsafe fn kill_current() {
     let pid = CURRENT_PID;
-    if let Some(slot) = TASKS
-        .iter()
-        .position(|t| t.as_ref().map_or(false, |t| t.pid == pid))
+    if let Some(t) = TASKS
+        .iter_mut()
+        .flatten()
+        .find(|t| t.pid == pid)
     {
-        TASKS[slot] = None;
+        t.state = TaskState::Zombie;
     }
 }
 
@@ -569,6 +596,13 @@ pub unsafe fn kill_current() {
 /// iguais, escolhe a próxima na ordem circular.
 pub fn schedule_next() -> usize {
     unsafe {
+        // Reap Zombie: libera slots de tarefas terminadas para reuso.
+        for slot in TASKS.iter_mut() {
+            if slot.as_ref().map_or(false, |t| t.state == TaskState::Zombie) {
+                *slot = None;
+            }
+        }
+
         // Marca a tarefa atual como Ready para poder ser reagendada.
         if let Some(t) = TASKS.iter_mut().flatten().find(|t| t.pid == CURRENT_PID) {
             if t.state == TaskState::Running {
@@ -657,7 +691,9 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             }
         }
         Syscall::IpcSend => {
-            if !valid_own(a1, core::mem::size_of::<IpcMessage>()) {
+            if !valid_user_ptr(a1, core::mem::size_of::<IpcMessage>())
+                || !valid_own(a1, core::mem::size_of::<IpcMessage>())
+            {
                 return KernelError::Denied as usize;
             }
             let dst = a0;
@@ -668,7 +704,9 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             }
         }
         Syscall::IpcRecv => {
-            if !valid_own(a1, core::mem::size_of::<IpcMessage>()) {
+            if !valid_user_ptr(a1, core::mem::size_of::<IpcMessage>())
+                || !valid_own(a1, core::mem::size_of::<IpcMessage>())
+            {
                 return KernelError::Denied as usize;
             }
             // Só lê da própria caixa (src==0), de quem me criou (filha) ou de si mesmo.

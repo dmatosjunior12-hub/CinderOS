@@ -29,6 +29,9 @@ extern "C" {
     static _euser_bss: u8;
 }
 
+/// Executa em M-mode fora da janela de usuário: a PMP nega acesso de U-mode a `.kernel.text`.
+/// `link_section` mantém o handler separado do código de tarefas (`.user.text`).
+#[link_section = ".kernel.text.panic"]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {
