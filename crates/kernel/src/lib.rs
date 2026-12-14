@@ -6,6 +6,7 @@
 #![no_std]
 
 use core::sync::atomic::{AtomicUsize, Ordering};
+use core::iter::Iterator;
 
 pub use syscall_abi::{IpcMessage, KernelError, KernelResult, Syscall};
 
@@ -39,6 +40,8 @@ pub struct Task {
     pub mepc: usize,
     /// Ponto de entrada da tarefa (usado ao criar a tarefa).
     pub entry: usize,
+    /// PID do criador (dono da fila). Usado para checar permissão em `IpcRecv`.
+    pub owner: usize,
     pub ticks: u64,
     /// Tick global em que a tarefa deve despertar (0 = não está dormindo).
     pub sleep_until: u64,
@@ -49,7 +52,7 @@ pub struct Task {
 }
 
 impl Task {
-    const fn new(pid: usize, priority: u8, sp: usize, entry: usize) -> Self {
+    const fn new(pid: usize, priority: u8, sp: usize, entry: usize, owner: usize) -> Self {
         Self {
             pid,
             state: TaskState::Ready,
@@ -59,6 +62,7 @@ impl Task {
             entry,
             ticks: 0,
             sleep_until: 0,
+            owner,
             ipc_head: 0,
             ipc_len: 0,
             ipc_queue: [None; IPC_Q],
@@ -90,11 +94,12 @@ pub extern "C" fn task_exit() -> ! {
     }
 }
 
-static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
-
 static mut TASKS: [Option<Task>; MAX_TASKS] = [None; MAX_TASKS];
 static mut CURRENT_PID: usize = 0;
 static mut NEXT_SP: usize = 0;
+/// PID da tarefa idle (sempre Ready). Garante que o escalonador nunca trave
+/// quando nenhuma outra tarefa estiver pronta.
+static mut IDLE_PID: usize = 0;
 /// Tick global (incrementado a cada interrupção de timer).
 static mut GLOBAL_TICK: u64 = 0;
 /// Pilha alinhada a 16 B (requisito do RISC-V ABI).
@@ -117,43 +122,32 @@ static mut DEFAULT_GP: usize = 0;
 static mut DEFAULT_TP: usize = 0;
 
 #[cfg(target_arch = "riscv32")]
+#[cfg(target_arch = "riscv32")]
 extern "C" {
-    static _kernel_ram_start: usize;
-    static _kernel_ram_end: usize;
-    static _suser_pool: usize;
-    static _euser_pool: usize;
-    static _suser_stacks: usize;
-    static _euser_stacks: usize;
+    /// Início da janela de usuário (depois da pilha do kernel), alinhado a 4K.
+    static _suser_start: u8;
+    /// Fim da RAM do kernel, definido pelo linker script.
+    static _kernel_ram_end: u8;
 }
 
 /// Valida que um ponteiro de usuário aponta para uma região legível/gravável
-/// (RAM do kernel ou pool de usuário) e não ultrapassa os limites.
-/// No host (sem linker script que defina essas seções) só valida
-/// não-nulo e alinhamento; a verificação de região é do alvo riscv.
-fn valid_ptr(ptr: usize) -> bool {
+/// dentro da janela de usuário (`[_suser_start, _kernel_ram_end)`) e não
+/// ultrapassa os limites. No host (sem linker script que defina essas seções)
+/// só valida não-nulo e alinhamento.
+fn valid_range(ptr: usize, len: usize) -> bool {
     if ptr == 0 || ptr % 4 != 0 {
         return false;
     }
+    let Some(end) = ptr.checked_add(len) else { return false };
     #[cfg(target_arch = "riscv32")]
-    {
-        let end = match ptr.checked_add(core::mem::size_of::<IpcMessage>()) {
-            Some(e) => e,
-            None => return false,
-        };
-        unsafe {
-            let ks = core::ptr::addr_of!(_kernel_ram_start) as usize;
-            let ke = core::ptr::addr_of!(_kernel_ram_end) as usize;
-            let us = core::ptr::addr_of!(_suser_pool) as usize;
-            let ue = core::ptr::addr_of!(_euser_pool) as usize;
-            let ss = core::ptr::addr_of!(_suser_stacks) as usize;
-            let se = core::ptr::addr_of!(_euser_stacks) as usize;
-            return (ptr >= ks && end <= ke)
-                || (ptr >= us && end <= ue)
-                || (ptr >= ss && end <= se);
-        }
+    unsafe {
+        let s = core::ptr::addr_of!(_suser_start) as usize;
+        let e = core::ptr::addr_of!(_kernel_ram_end) as usize;
+        return ptr >= s && end <= e;
     }
     #[cfg(not(target_arch = "riscv32"))]
     {
+        let _ = end;
         true
     }
 }
@@ -173,18 +167,18 @@ pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
             .iter()
             .position(|t| t.is_none())
             .ok_or(KernelError::NoMem)?;
-        let pid = NEXT_PID.load(Ordering::Relaxed);
-        NEXT_PID.store(pid + 1, Ordering::Relaxed);
+        // Recicla PID pelo índice do slot: mantém PID ≤ MAX_TASKS e
+        // QUEUE_ITEM_SIZE[pid-1] sempre válido (shim FreeRTOS).
+        let pid = slot + 1;
         // Aloca pilha do pool estático; sp aponta para o início do frame (128 B abaixo do topo).
         let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(1024) as usize;
-        // frame_start = topo da pilha menos o frame de 128 bytes (32 registros x 4 bytes).
         let frame_start = stack_top - 32 * 4;
         // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
         core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize); // slot 0: ra
         core::ptr::write_unaligned((frame_start + 1 * 4) as *mut usize, DEFAULT_GP); // slot 1: gp
         core::ptr::write_unaligned((frame_start + 2 * 4) as *mut usize, DEFAULT_TP); // slot 2: tp
         core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, pv); // slot 8: a0 = pvParameters
-        TASKS[slot] = Some(Task::new(pid, priority, frame_start, entry));
+        TASKS[slot] = Some(Task::new(pid, priority, frame_start, entry, CURRENT_PID));
         Ok(pid)
     }
 }
@@ -197,6 +191,17 @@ pub fn current_pid() -> usize {
 /// Define o PID da tarefa em execução (chamado pelo `trap_handler` da arch).
 pub unsafe fn set_current_pid(pid: usize) {
     CURRENT_PID = pid;
+}
+
+/// Define o PID da tarefa idle (sempre Ready). Chamado pelo `rust_main` após
+/// criar a tarefa idle.
+pub unsafe fn set_idle(pid: usize) {
+    IDLE_PID = pid;
+}
+
+/// Retorna o PID da tarefa idle (sempre Ready).
+pub fn idle_pid() -> usize {
+    unsafe { IDLE_PID }
 }
 
 /// Salva o stack pointer da tarefa atual (chamado pelo `trap_handler` da arch).
@@ -359,6 +364,10 @@ pub fn global_tick() -> u64 {
 /// Remove uma tarefa da tabela (chamada por task_exit / vTaskDelete).
 pub unsafe fn delete_task(pid: usize) -> KernelResult<()> {
     let pid = if pid == 0 { CURRENT_PID } else { pid };
+    // Nunca deletar a tarefa idle (garante escalonamento).
+    if pid == idle_pid() {
+        return Err(KernelError::Denied);
+    }
     let slot = TASKS
         .iter()
         .position(|t| t.as_ref().map_or(false, |t| t.pid == pid))
@@ -397,7 +406,7 @@ pub fn schedule_next() -> usize {
             n += 1;
         }
         if n == 0 {
-            return CURRENT_PID;
+            return idle_pid();
         }
 
         // Posição da tarefa atual na lista circular.
@@ -439,7 +448,7 @@ pub fn schedule_next() -> usize {
             }
         }
         if best_prio.is_none() {
-            return CURRENT_PID;
+            return idle_pid();
         }
         if let Some(t) = TASKS.iter_mut().flatten().find(|t| t.pid == best_pid) {
             t.state = TaskState::Running;
@@ -471,7 +480,7 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             }
         }
         Syscall::IpcSend => {
-            if !valid_ptr(a1) {
+            if !valid_range(a1, core::mem::size_of::<IpcMessage>()) {
                 return KernelError::Denied as usize;
             }
             let dst = a0;
@@ -482,7 +491,14 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             }
         }
         Syscall::IpcRecv => {
-            if !valid_ptr(a1) {
+            if !valid_range(a1, core::mem::size_of::<IpcMessage>()) {
+                return KernelError::Denied as usize;
+            }
+            // Só lê da própria caixa (src==0), de quem me criou (filha) ou de si mesmo.
+            let me = unsafe { CURRENT_PID };
+            let allowed = a0 == 0 || a0 == me
+                || unsafe { TASKS.iter().flatten().any(|t| t.pid == a0 && t.owner == me) };
+            if !allowed {
                 return KernelError::Denied as usize;
             }
             let mut msg = IpcMessage {

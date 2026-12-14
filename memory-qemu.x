@@ -15,9 +15,6 @@ MEMORY
 _kernel_ram_start   = ORIGIN(RAM_QEMU);
 _kernel_ram_end     = ORIGIN(RAM_QEMU) + LENGTH(RAM_QEMU);
 
-/* Pilha principal do Kernel (Machine Mode) no topo da RAM */
-_kernel_stack_top   = ORIGIN(RAM_QEMU) + LENGTH(RAM_QEMU);
-
 ENTRY(_start)
 
 SECTIONS
@@ -58,6 +55,16 @@ SECTIONS
         *(COMMON);
         _ekernel_bss = .;
     } > RAM_QEMU
+
+    /* Pilha dedicada do Kernel (Machine Mode), abaixo do limite do usuário */
+    .kernel.stack (NOLOAD) : ALIGN(16)
+    {
+        . += 16K;
+        _kernel_stack_top = .;
+    } > RAM_QEMU
+
+    . = ALIGN(4096);
+    _suser_start = .;
 
     /* Código de tarefas em modo Usuário */
     .user.rodata : ALIGN(16)

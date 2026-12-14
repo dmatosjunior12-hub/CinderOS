@@ -185,7 +185,7 @@ fn uart_putc(byte: u8) {
 #[link_section = ".user.text"]
 fn print_banner() {
     #[link_section = ".user.rodata"]
-    static BANNER: [u8; 62] = *b"rust-microkernel-os: fase 1 (trait Arch + syscall-abi) pronto\n";
+    static BANNER: [u8; 58] = *b"rust-microkernel-os: fase 6 (PMP + U-mode isolado) pronto\n";
     for &b in BANNER.iter() {
         uart_putc(b);
     }

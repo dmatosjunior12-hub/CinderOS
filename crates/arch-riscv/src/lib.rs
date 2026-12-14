@@ -25,6 +25,10 @@ extern "C" {
     static mut NEXT_MEPC: usize;
     /// Fim do .bss do kernel, definido pelo linker script.
     static mut _ekernel_bss: usize;
+    /// Início da janela de usuário (depois da pilha do kernel), alinhado a 4K.
+    static _suser_start: u8;
+    /// Fim da RAM do kernel, definido pelo linker script.
+    static _kernel_ram_end: u8;
 }
 
 /// Timer já habilitado (set depois da primeira tarefa).
@@ -171,11 +175,18 @@ impl Arch for RiscvArch {
 
     fn configure_pmp() {
         unsafe {
-            let kernel_end = core::ptr::addr_of!(_ekernel_bss) as usize;
-            core::arch::asm!("csrw pmpaddr0, {0}", in(reg) 0x1000_2000 >> 2); // [0, 0x1000_2000): UART em 0x1000_0000; CLINT (0x2000_0000) cai no deny
-            core::arch::asm!("csrw pmpaddr1, {0}", in(reg) kernel_end >> 2);
-            core::arch::asm!("csrw pmpaddr2, {0}", in(reg) 0x3FFF_FFFF);
-            core::arch::asm!("csrw pmpcfg0, {0}", in(reg) 0x000F_080B);
+            let us = core::ptr::addr_of!(_suser_start) as usize;
+            let ue = core::ptr::addr_of!(_kernel_ram_end) as usize;
+            // pmpaddr0: [0, 0x1000_0000) OFF (abaixo da RAM do QEMU, nega tudo lá)
+            // pmpaddr1: [0x1000_0000, 0x1000_0100) TOR RW (janela UART do QEMU virt)
+            // pmpaddr2: OFF
+            // pmpaddr3: [_suser_start, _kernel_ram_end) TOR RWX (janela de usuário)
+            core::arch::asm!("csrw pmpaddr0, {0}", in(reg) 0x1000_0000usize >> 2);
+            core::arch::asm!("csrw pmpaddr1, {0}", in(reg) 0x1000_0100usize >> 2);
+            core::arch::asm!("csrw pmpaddr2, {0}", in(reg) us >> 2);
+            core::arch::asm!("csrw pmpaddr3, {0}", in(reg) ue >> 2);
+            // e0 OFF | e1 TOR RW (UART) | e2 OFF | e3 TOR RWX (janela de usuário)
+            core::arch::asm!("csrw pmpcfg0, {0}", in(reg) 0x0F00_0B00usize);
         }
     }
 
