@@ -1,0 +1,46 @@
+name: build
+
+on: [push, pull_request]
+
+jobs:
+  riscv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: rustup target add riscv32imac-unknown-none-elf
+      - run: rustup component add llvm-tools-preview
+      - run: cargo build -p arch-riscv --release
+
+      - name: split kernel/user (nm)
+        run: |
+          NM=$(find "$(rustc --print sysroot)" -name llvm-nm | head -1)
+          python3 - "$NM" target/riscv32imac-unknown-none-elf/release/arch-riscv <<'EOF'
+          import re, subprocess, sys
+          nm, elf = sys.argv[1], sys.argv[2]
+          syms = {}
+          for line in subprocess.check_output([nm, "-n", elf], text=True).splitlines():
+              p = line.split()
+              if len(p) == 3:
+                  syms[p[2]] = int(p[0], 16)
+          end = syms["_ekernel_bss"]
+          pat = re.compile(r"lvgl_server|vfs_server|hal_peripherals|task_exit|uart_putc|print_banner|^memcpy$|^memset$")
+          bad = sorted((a, n) for n, a in syms.items() if pat.search(n) and a < end)
+          print(f"_ekernel_bss = 0x{end:x}")
+          for a, n in bad:
+              print(f"FAIL {n} @0x{a:x} < _ekernel_bss")
+          sys.exit(1 if bad else 0)
+          EOF
+
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-misc
+
+      - name: boot no QEMU (banner + contador)
+        run: |
+          out=$(timeout 8 qemu-system-riscv32 -machine virt -bios none -nographic \
+                  -kernel target/riscv32imac-unknown-none-elf/release/arch-riscv || true)
+          echo "$out"
+          echo "$out" | grep -q "rust-microkernel-os" || { echo "FAIL: banner ausente"; exit 1; }
+          echo "$out" | grep -qE '^[0-9]+$' || { echo "FAIL: contador ausente"; exit 1; }
+
+      - name: testes de host (kernel)
+        run: cargo test -p kernel --tests --target x86_64-unknown-linux-gnu -- --test-threads=1
