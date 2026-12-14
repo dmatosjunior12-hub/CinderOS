@@ -62,10 +62,13 @@ pub extern "C" fn trap_handler(
         let is_interrupt = mcause & (1 << (usize::BITS - 1)) != 0;
 
         if is_interrupt {
-            kernel::save_current_mepc(_mepc);
-            kernel::tick();
-            // Rearme o timer para o próximo tick.
-            RiscvArch::set_timer(kernel::TICK_MS);
+            // Só MTIP (code 7) é timer; outras interrupções não avançam o tick.
+            if cause == 7 {
+                kernel::save_current_mepc(_mepc);
+                kernel::tick();
+                // Rearme o timer para o próximo tick.
+                RiscvArch::set_timer(kernel::TICK_MS);
+            }
         } else if cause == 8 || cause == 11 {
             // ecall -> syscall (cause 8 = U-mode, 11 = M-mode).
             // Salva mepc + 4 para a tarefa retomar após o ecall, não nele.
@@ -85,22 +88,27 @@ pub extern "C" fn trap_handler(
             let ret = kernel::syscall_handler(s, arg0, arg1, arg2);
             // Habilita interrupções de timer após a primeira tarefa ser criada.
             if s == Syscall::Spawn && ret != 0 {
-                RiscvArch::enable_interrupts();
+                // Armar ANTES de ligar: o inverso deixava MTIP pendente com MIE=1
+                // dentro do handler (risco de trap aninhado na pilha errada).
                 RiscvArch::set_timer(kernel::TICK_MS);
+                RiscvArch::enable_interrupts();
             }
             // SAFETY: tf_sp aponta para o frame de 31 registradores salvo por
             // trap.S; o slot a0 está no deslocamento 8*4 do frame. Escreve o
             // retorno da syscall para ser restaurado por LOAD_GPREGS ao usuário.
             core::ptr::write_unaligned((tf_sp as *mut usize).add(8), ret);
         } else {
+            // Lê mstatus/mpp uma única vez (fora do bloco de diag para poder
+            // usar mpp na decisão abaixo).
+            let mstatus_val: usize;
+            core::arch::asm!("csrr {0}, mstatus", out(reg) mstatus_val);
+            let mpp = (mstatus_val >> 11) & 3;
+
             if DIAG_COUNT >= DIAG_MAX {
                 dbg_putc(b'X');
                 dbg_putc(b'\n');
             } else {
                 DIAG_COUNT += 1;
-                let mstatus_val: usize;
-                core::arch::asm!("csrr {0}, mstatus", out(reg) mstatus_val);
-                let mpp = (mstatus_val >> 11) & 3;
                 let inside = core::ptr::addr_of!(_suser_text) as usize <= _mepc
                     && _mepc < core::ptr::addr_of!(_euser_text) as usize;
                 dbg_putc(b'F');
@@ -113,6 +121,17 @@ pub extern "C" fn trap_handler(
                 // de origem; uma falha de U-mode tem MPP=0 (não 1).
                 dbg_putc(if mpp == 0 { b'U' } else { b'M' });
                 dbg_putc(b'\n');
+            }
+
+            // Fault em M-mode = bug do kernel: matar a tarefa atual culparia
+            // código de usuário inocente. Parar com diagnóstico ('P') em vez
+            // de loopar faults ou seguir com estado corrompido.
+            if mpp == 3 {
+                dbg_putc(b'P');
+                dbg_putc(b'\n');
+                loop {
+                    unsafe { core::arch::asm!("wfi"); }
+                }
             }
             kernel::kill_current();
         }

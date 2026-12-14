@@ -601,6 +601,12 @@ pub unsafe fn delete_task(pid: usize) -> KernelResult<()> {
 /// Marca como Zombie para limpeza ordenada pelo escalonador (evita reuso imediato do slot/PID).
 pub unsafe fn kill_current() {
     let pid = CURRENT_PID;
+    // A idle é a rede de segurança do escalonador: se virar Zombie, o reap em
+    // schedule_next() a remove da tabela e o sistema passa a agendar mepc=0
+    // para sempre (loop de faults). Monitorar via diag 'F' no boot log.
+    if pid == idle_pid() {
+        return;
+    }
     if let Some(t) = TASKS
         .iter_mut()
         .flatten()
