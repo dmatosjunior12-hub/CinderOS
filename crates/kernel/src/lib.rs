@@ -100,7 +100,7 @@ static mut GLOBAL_TICK: u64 = 0;
 /// Pilha alinhada a 16 B (requisito do RISC-V ABI).
 #[repr(align(16))]
 #[derive(Copy, Clone)]
-struct Stack([usize; 512]);
+struct Stack([usize; 1024]);
 
 /// Pool de pilhas estático (uma por slot de tarefa, 2 KB cada, alinhado 16 B).
 /// Linkado na seção .user.stacks (acesso de U-mode permitido via PMP).
