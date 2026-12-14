@@ -95,7 +95,9 @@ pub extern "C" fn rust_main() -> ! {
             core::hint::spin_loop();
         },
     };
-    let _idle_pid = kernel::add_task(0, 0, idle_task as *const () as usize);
+    let idle_pid = kernel::add_task(0, 0, idle_task as *const () as usize)
+        .expect("idle");
+    unsafe { kernel::set_idle(idle_pid) };
     let _lvgl_pid = kernel::add_task(1, 0, lvgl_server_entry as *const () as usize);
     let _vfs_pid = kernel::add_task(1, 0, vfs_server_entry as *const () as usize);
     let _hal_pid = kernel::add_task(1, 0, hal_peripherals_entry as *const () as usize);
@@ -156,9 +158,7 @@ fn init_task() -> ! {
 #[link_section = ".user.text"]
 fn idle_task() -> ! {
     loop {
-        unsafe {
-            core::arch::asm!("wfi");
-        }
+        core::hint::spin_loop();
     }
 }
 

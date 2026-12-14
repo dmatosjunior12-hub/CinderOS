@@ -6,7 +6,6 @@
 #![no_std]
 
 use core::sync::atomic::{AtomicUsize, Ordering};
-use core::iter::Iterator;
 
 pub use syscall_abi::{IpcMessage, KernelError, KernelResult, Syscall};
 
@@ -121,7 +120,6 @@ static mut DEFAULT_GP: usize = 0;
 /// Valor padrão de `tp` copiado do contexto de boot (usado nos frames iniciais).
 static mut DEFAULT_TP: usize = 0;
 
-#[cfg(target_arch = "riscv32")]
 #[cfg(target_arch = "riscv32")]
 extern "C" {
     /// Início da janela de usuário (depois da pilha do kernel), alinhado a 4K.

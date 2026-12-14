@@ -67,3 +67,4 @@ O que está implementado: kernel com scheduler O(1), filas IPC estáticas, sysca
 3. `kill_current` pode deixar a tarefa no PC 0 e loopar (task_exit nunca mata de fato).
 4. `panic_handler` está em `.kernel.text` — não está protegido pela separação de seções `.user.*`.
 5. `MAX_TASKS=8` é o teto real (3 slots livres para o shim FreeRTOS). `Spawn` com `a2 == 0` rejeita entrada nula (retorna 0) — comportamento desejado, não débito.
+6. PID reciclado por índice de slot (`PID = slot + 1`): um handle de fila antigo pode apontar para uma tarefa nova no mesmo slot. Aceitável por ora; subir `MAX_TASKS` para 16 se precisar de mais filas.

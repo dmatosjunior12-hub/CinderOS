@@ -105,15 +105,13 @@ pub extern "C" fn xTaskGetTickCount() -> TickType_t {
 #[link_section = ".user.text"]
 fn queue_dummy() -> ! {
     loop {
-        unsafe {
-            core::arch::asm!("wfi");
-        }
+        core::hint::spin_loop();
     }
 }
 
-/// Cria uma fila. Cada fila é uma tarefa dummy (só `wfi`) que serve de caixa
+/// Cria uma fila. Cada fila é uma tarefa dummy (só `spin_loop`) que serve de caixa
 /// de entrada via IPC. O handle da fila é o PID da tarefa dummy — sem tabela
-/// nova no kernel. Máx. 6 filas (8 tarefas totais − init − idle).
+/// nova no kernel. Máx. 3 filas (8 tarefas totais − init − idle − 3 servidores).
 #[no_mangle]
 pub extern "C" fn xQueueGenericCreate(
     _ux_queue_length: UBaseType_t,
