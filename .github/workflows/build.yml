@@ -44,25 +44,25 @@ jobs:
       - name: boot no QEMU (banner + contador)
         run: |
           set +e
-          QEMU=$(command -v qemu-system-riscv32)
-          echo "QEMU=$QEMU"
-          [ -n "$QEMU" ] || { echo "FAIL: qemu-system-riscv32 ausente no PATH"; exit 1; }
-          "$QEMU" --version
           ELF=target/riscv32imac-unknown-none-elf/release/arch-riscv
-          ls -la "$ELF"
-          readelf -h "$ELF" | head -20
+          QEMU=$(command -v qemu-system-riscv32)
+          VER=$("$QEMU" --version 2>&1 | head -1)
+          EH=$(readelf -h "$ELF" 2>&1 | grep -E 'Class|Machine|Entry' | tr '\n' ' ')
           rm -f boot.log qemu.err
           timeout 20 "$QEMU" -machine virt -bios none -display none \
               -monitor none -serial file:boot.log \
               -kernel "$ELF" 2> qemu.err
           rc=$?
-          echo "qemu exit code: $rc"
-          echo "--- qemu.err ---"; cat qemu.err
-          echo "--- boot.log ---"; cat -v boot.log 2>/dev/null | head -40
+          ERR=$(tr '\n' '|' < qemu.err 2>/dev/null | head -c 300)
+          OUT=$(tr -d '\r' < boot.log 2>/dev/null | tr '\n' '|' | head -c 300)
+          diag="QEMU=[$QEMU] VER=[$VER] EH=[$EH] rc=$rc err=[$ERR] boot=[$OUT]"
+          echo "$diag"
+          echo "::error::${diag//%/%%}"
+          [ -n "$QEMU" ] || { echo "::error::qemu-system-riscv32 ausente no PATH"; exit 1; }
           tr -d '\r' < boot.log 2>/dev/null | grep -q "rust-microkernel-os" \
-            || { echo "FAIL: banner ausente (rc=$rc)"; exit 1; }
+            || { echo "::error::FAIL banner ausente rc=$rc"; exit 1; }
           tr -d '\r' < boot.log 2>/dev/null | grep -qE '^[0-9]+$' \
-            || { echo "FAIL: contador ausente (rc=$rc)"; exit 1; }
+            || { echo "::error::FAIL contador ausente rc=$rc"; exit 1; }
 
       - name: testes de host (kernel)
         if: always()
