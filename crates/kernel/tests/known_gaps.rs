@@ -8,8 +8,16 @@ fn sleep_should_block_task() {
     unsafe { set_current_pid(a) };
     syscall_handler(Syscall::Sleep, 5, 0, 0);
     let mut st = None;
-    for_each_task(|t| if t.pid == a { st = Some(t.state) });
-    assert_ne!(st, Some(TaskState::Ready), "tarefa em Sleep nao pode ficar Ready");
+    for_each_task(|t| {
+        if t.pid == a {
+            st = Some(t.state)
+        }
+    });
+    assert_ne!(
+        st,
+        Some(TaskState::Ready),
+        "tarefa em Sleep nao pode ficar Ready"
+    );
 }
 
 #[test]

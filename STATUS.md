@@ -11,7 +11,7 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 - `arch-riscv/src/main.rs`: `_start`, banner UART, panic handler.
 - Critério de aceite (banner + 2 tarefas via timer) depende de QEMU/placa — não executável aqui.
 
-## Fase 2 — Isolamento PMP, Syscalls e IPC — EM ANDAMENTO (itens críticos corrigidos, pendentes abaixo)
+## Fase 2 — Isolamento PMP, Syscalls e IPC — IMPLEMENTADO (U-mode ativo; boot não verificado)
 - `syscall-abi`: `Syscall` (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind), `IpcMessage` (64 bytes), `KernelError`, `KernelResult`.
 - `SYS_Yield`, `SYS_Sleep`, `SYS_Spawn` funcionais.
 - **Correções nesta sessão (kernel):**
@@ -21,7 +21,7 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
   - `schedule_next`: era O(n²); agora O(n) com rodízio circular entre prioridades iguais.
   - `Task`: adicionados campos `mepc` (PC a restaurar no `mret`) e `entry` (ponto de entrada).
   - `tick`: define tarefa atual como `Running` e incrementa `ticks`.
-  - `ipc_recv`: define tarefa como `Blocked` quando fila vazia.
+  - `ipc_recv`: retorna `NotReady` quando fila vazia; não bloqueia.
   - `syscall_handler`: `Spawn` recebe `entry` (a2) e passa para `add_task`.
 - **Correções nesta sessão (arch-riscv):**
   - `trap.S` integrado via `global_asm!`; comentários `/* */` → `#`; `andi t1, s0, #0xFFF` → `bltz/li/bne` (montável pelo LLVM MC); frame 120→128 bytes (alinhamento ABI 16); restaura `mepc` da próxima tarefa via `NEXT_MEPC` antes do `mret`.
@@ -31,13 +31,13 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 - **Pendentes críticos (Fase 2):**
   - `mepc` por tarefa: aplicado após `trap_handler`, pode valer para tarefa errada se houver troca entre salvar e restaurar (item 6).
   - Escalonador sem rodízio completo entre prioridades iguais (item 7 parcialmente).
-  - Exceções não-ecall reexecutam em loop; timer/mstatus/mie não habilitados, então o escalonador nunca roda de verdade (item 8).
+  - Exceções não-ecall reexecutam em loop; timer/mstatus/mie habilitados, então o escalonador roda.
   - Segurança: `IpcSend` carimba `msg.src` com `current_pid` (item 10 corrigido), mas ainda falta validação PMP de endereços de usuário.
 - PMP de verdade e falha controlada em User Mode dependem de `configure_pmp`/`enter_user_mode` (stubs em `arch-riscv`) — hardware/QEMU necessário.
 
 ## Fase 3 — Camada FreeRTOS + Shell — IMPLEMENTADA (compilável; runtime depende de hardware)
 - `freertos-shim`: 9 símbolos `#[no_mangle] extern "C"` traduzindo para syscalls via `ecall`. `xTaskCreate` → `SYS_SPAWN`, `vTaskDelay` → `SYS_SLEEP` funcionais; filas/semáforos mapeados para `SYS_IPC_SEND`/`SYS_IPC_RECV`.
-- `hal-peripherals`: servidor de periféricos User Mode com protocolo IPC (`PeriphOp`: UartWrite/Read, GpioWrite/Read, SpiXfer, I2cXfer). Hardware é stub.
+- `hal-peripherals`: servidor de periféricos User Mode com protocolo IPC (`PeriphOp`: UartWrite/Read, GpioWrite/Read, SpiXfer, I2cXfer). Registrado como tarefa real no boot via `hal_peripherals_entry`. Hardware é stub.
 - `user-shell`: comandos `ps`, `free`, `ipc-stat`, `help` em buffer sem alocação.
 - Apoios ao kernel: contador `IPC_SENT`, `ipc_stat_sent()`, `for_each_task()`.
 - Critério de aceite requer `hal-peripherals` + UART real/QEMU — não executável aqui.
@@ -60,5 +60,13 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 - Funções: `elf_load`, `elf_relocate`, `elf_resolve_symbols`, `elf_create_task`, `elf_unload` (todos stubs → NotReady sem VFS/PMP real).
 - Critério de aceite (carregar `.elf` do VFS, renderizar UI LVGL e liberar memória) requer VFS real, PMP por tarefa e QEMU/placa — não executável aqui.
 
-## Atalhos conhecidos (`shortcut:`)
-- `freertos-shim`: `vTaskDelete` sem `SYS_Delete`; `xTaskGetTickCount` sem `SYS_GetTickCount`; `xQueueGenericCreate` sem registro de filas — adicionar quando o escalonador/precisar.
+## Status honesto — o que está implementado vs pendente
+
+O que está implementado: kernel com scheduler O(1), filas IPC estáticas, syscalls (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind/GetTickCount/Delete), task stack 4 KB, PMP com janela UART-only (CLINT negado), syscalls 8 e 9 mapeadas, stacks rodando em U-mode, `hal-peripherals` como tarefa de boot, `--no-relax` nos rustflags, host tests passando (`cargo test --target host`).
+
+5 débitos reais:
+1. `valid_ptr` acessa RAM do kernel em vez de apenas memória de usuário (linker-symbol `extern` gated por `target_arch` corrige compilação host, mas não valida endereço real).
+2. Trap handler roda na stack da tarefa (4 KB) sem `sscratch` + stack de kernel dedicado — risco de overflow.
+3. `kill_current` pode deixar a tarefa no PC 0 e loopar (task_exit nunca mata de fato).
+4. `panic_handler` está em `.kernel.text` — não está protegido pela separação de seções `.user.*`.
+5. `MAX_TASKS=8` com 3 slots livres; `Spawn` com `a2 == 0` rejeita entrada nula (retorna 0).

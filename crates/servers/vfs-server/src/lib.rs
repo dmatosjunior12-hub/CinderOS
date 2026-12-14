@@ -33,7 +33,7 @@ pub enum VfsOp {
 pub enum VfsResult {
     Ok = 0,
     NotReady = 1, // storage/PMP não disponível ainda
-    Denied = 2, // sem permissão PMP para o caminho
+    Denied = 2,   // sem permissão PMP para o caminho
     NotFound = 3,
 }
 
@@ -73,13 +73,9 @@ struct OpenFile {
 }
 
 /// Tabela estática de arquivos (RAMFS).
-static mut FILES: [FileEntry; MAX_FILES] = unsafe {
-    core::mem::zeroed()
-};
+static mut FILES: [FileEntry; MAX_FILES] = unsafe { core::mem::zeroed() };
 /// Tabela de descritores abertos.
-static mut OPEN_FILES: [OpenFile; MAX_OPEN_FILES] = unsafe {
-    core::mem::zeroed()
-};
+static mut OPEN_FILES: [OpenFile; MAX_OPEN_FILES] = unsafe { core::mem::zeroed() };
 /// Número de arquivos registrados.
 static mut FILE_COUNT: usize = 0;
 
@@ -87,12 +83,20 @@ static mut FILE_COUNT: usize = 0;
 fn ramfs_init() {
     unsafe {
         FILE_COUNT = 0;
-        for f in OPEN_FILES.iter_mut() { f.file_index = usize::MAX; }
+        for f in OPEN_FILES.iter_mut() {
+            f.file_index = usize::MAX;
+        }
 
         // Arquivo de texto de exemplo.
-        add_file(b"hello.txt", b"Ola, CinderOS! Este eh um arquivo de teste no VFS.\n");
+        add_file(
+            b"hello.txt",
+            b"Ola, CinderOS! Este eh um arquivo de teste no VFS.\n",
+        );
         // Arquivo de configuração.
-        add_file(b"config.txt", b"versao=0.1.0\narquitetura=riscv32\nfase=4\n");
+        add_file(
+            b"config.txt",
+            b"versao=0.1.0\narquitetura=riscv32\nfase=4\n",
+        );
         // Diretório raiz (implícito).
     }
 }
@@ -113,7 +117,7 @@ fn add_file(name: &[u8], content: &[u8]) {
             entry.name[i] = name[i];
         }
         entry.name[n] = 0; // terminador nulo
-        // Copia conteúdo.
+                           // Copia conteúdo.
         for i in 0..entry.size {
             entry.data[i] = content[i];
         }
@@ -359,8 +363,8 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                         let entry = &FILES[of.file_index];
                         let remaining = entry.size.saturating_sub(of.offset);
                         let copy_len = req.arg1.min(remaining).min(64); // limitar a 64 bytes por mensagem
-                        // Nota: não podemos escrever diretamente na memória do chamador
-                        // sem validar PMP. Aqui retornamos o tamanho disponível.
+                                                                        // Nota: não podemos escrever diretamente na memória do chamador
+                                                                        // sem validar PMP. Aqui retornamos o tamanho disponível.
                         let _ = entry;
                         VfsResp {
                             result: VfsResult::Ok,
@@ -371,13 +375,11 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                 }
             }
         }
-        VfsOp::Write => {
-            VfsResp {
-                result: VfsResult::NotReady,
-                arg0: 0,
-                arg1: 0,
-            }
-        }
+        VfsOp::Write => VfsResp {
+            result: VfsResult::NotReady,
+            arg0: 0,
+            arg1: 0,
+        },
         VfsOp::Stat => {
             // arg0 = ponteiro do caminho (simplificado: usa arg1 como índice)
             match vfs_stat(&[req.arg1 as u8]) {
@@ -393,27 +395,23 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                 },
             }
         }
-        VfsOp::Readdir => {
-            VfsResp {
-                result: VfsResult::NotReady,
+        VfsOp::Readdir => VfsResp {
+            result: VfsResult::NotReady,
+            arg0: 0,
+            arg1: 0,
+        },
+        VfsOp::Close => match vfs_close(req.arg0) {
+            Ok(()) => VfsResp {
+                result: VfsResult::Ok,
                 arg0: 0,
                 arg1: 0,
-            }
-        }
-        VfsOp::Close => {
-            match vfs_close(req.arg0) {
-                Ok(()) => VfsResp {
-                    result: VfsResult::Ok,
-                    arg0: 0,
-                    arg1: 0,
-                },
-                Err(e) => VfsResp {
-                    result: VfsResult::Denied,
-                    arg0: e as usize,
-                    arg1: 0,
-                },
-            }
-        }
+            },
+            Err(e) => VfsResp {
+                result: VfsResult::Denied,
+                arg0: e as usize,
+                arg1: 0,
+            },
+        },
     };
 
     let mut resp_msg = IpcMessage {
@@ -423,10 +421,7 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
         flags: 0,
     };
     unsafe {
-        core::ptr::write_unaligned(
-            resp_msg.payload.as_mut_ptr() as *mut VfsResp,
-            resp,
-        );
+        core::ptr::write_unaligned(resp_msg.payload.as_mut_ptr() as *mut VfsResp, resp);
     }
     Ok(resp_msg)
 }
@@ -452,15 +447,18 @@ pub extern "C" fn vfs_server_entry() -> ! {
             flags: 0,
         };
 
-        let ret = unsafe {
-            syscall(Syscall::IpcRecv, 0, &mut msg as *mut IpcMessage as usize, 0)
-        };
+        let ret = unsafe { syscall(Syscall::IpcRecv, 0, &mut msg as *mut IpcMessage as usize, 0) };
 
         if ret == 0 {
             if let Ok(resp) = handle_ipc(&msg) {
                 // Responde de volta ao remetente original.
                 unsafe {
-                    syscall(Syscall::IpcSend, msg.src, &resp as *const IpcMessage as usize, 0);
+                    syscall(
+                        Syscall::IpcSend,
+                        msg.src,
+                        &resp as *const IpcMessage as usize,
+                        0,
+                    );
                 }
             }
         }

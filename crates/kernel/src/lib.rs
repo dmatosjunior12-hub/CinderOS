@@ -7,7 +7,7 @@
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-pub use syscall_abi::{KernelError, KernelResult, Syscall, IpcMessage};
+pub use syscall_abi::{IpcMessage, KernelError, KernelResult, Syscall};
 
 /// Máximo de tarefas concorrentes (kernels pequenos, memória limitada).
 pub const MAX_TASKS: usize = 8;
@@ -147,7 +147,9 @@ fn valid_ptr(ptr: usize) -> bool {
             let ue = core::ptr::addr_of!(_euser_pool) as usize;
             let ss = core::ptr::addr_of!(_suser_stacks) as usize;
             let se = core::ptr::addr_of!(_euser_stacks) as usize;
-            return (ptr >= ks && end <= ke) || (ptr >= us && end <= ue) || (ptr >= ss && end <= se);
+            return (ptr >= ks && end <= ke)
+                || (ptr >= us && end <= ue)
+                || (ptr >= ss && end <= se);
         }
     }
     #[cfg(not(target_arch = "riscv32"))]
@@ -167,17 +169,20 @@ pub unsafe fn set_task_defaults(gp: usize, tp: usize) {
 /// `entry` é o PC inicial (restaurado como `mepc` no primeiro `mret`).
 pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
     unsafe {
-        let slot = TASKS.iter().position(|t| t.is_none()).ok_or(KernelError::NoMem)?;
+        let slot = TASKS
+            .iter()
+            .position(|t| t.is_none())
+            .ok_or(KernelError::NoMem)?;
         let pid = NEXT_PID.load(Ordering::Relaxed);
         NEXT_PID.store(pid + 1, Ordering::Relaxed);
         // Aloca pilha do pool estático; sp aponta para o início do frame (128 B abaixo do topo).
         let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(1024) as usize;
         let frame_start = stack_top - 32 * 4; // 128 bytes abaixo do topo
-        // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
-        core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize);   // slot 0: ra
+                                              // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
+        core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize); // slot 0: ra
         core::ptr::write_unaligned((frame_start + 1 * 4) as *mut usize, DEFAULT_GP); // slot 1: gp
         core::ptr::write_unaligned((frame_start + 2 * 4) as *mut usize, DEFAULT_TP); // slot 2: tp
-        core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, pv);          // slot 8: a0 = pvParameters
+        core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, pv); // slot 8: a0 = pvParameters
         TASKS[slot] = Some(Task::new(pid, priority, frame_start, entry));
         Ok(pid)
     }
@@ -266,7 +271,8 @@ pub unsafe fn ipc_recv(src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
 /// Retorna o stack pointer de uma tarefa (usado para restaurar o contexto).
 pub fn task_sp(pid: usize) -> usize {
     unsafe {
-        TASKS.iter()
+        TASKS
+            .iter()
             .flatten()
             .find(|t| t.pid == pid)
             .map(|t| t.sp)
@@ -277,7 +283,8 @@ pub fn task_sp(pid: usize) -> usize {
 /// Retorna o `mepc` de uma tarefa (PC a restaurar no `mret`).
 pub fn task_mepc(pid: usize) -> usize {
     unsafe {
-        TASKS.iter()
+        TASKS
+            .iter()
             .flatten()
             .find(|t| t.pid == pid)
             .map(|t| t.mepc)
@@ -319,10 +326,7 @@ pub fn tick() {
         GLOBAL_TICK += 1;
         // Desperta tarefas bloqueadas cujo sleep_until expirou.
         for t in TASKS.iter_mut().flatten() {
-            if t.state == TaskState::Blocked
-                && t.sleep_until != 0
-                && GLOBAL_TICK >= t.sleep_until
-            {
+            if t.state == TaskState::Blocked && t.sleep_until != 0 && GLOBAL_TICK >= t.sleep_until {
                 t.state = TaskState::Ready;
                 t.sleep_until = 0;
             }
@@ -427,9 +431,7 @@ pub fn schedule_next() -> usize {
         for offset in 1..=n {
             let pid = pids[(start + offset) % n];
             if let Some(t) = TASKS.iter().flatten().find(|t| t.pid == pid) {
-                if t.state == TaskState::Ready
-                    && best_prio.map_or(false, |p| t.priority == p)
-                {
+                if t.state == TaskState::Ready && best_prio.map_or(false, |p| t.priority == p) {
                     best_pid = pid;
                     break;
                 }
@@ -466,7 +468,7 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
                 Ok(pid) => pid,
                 Err(_) => 0,
             }
-        },
+        }
         Syscall::IpcSend => {
             if !valid_ptr(a1) {
                 return KernelError::Denied as usize;

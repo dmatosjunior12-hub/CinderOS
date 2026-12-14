@@ -6,7 +6,12 @@ use kernel::*;
 fn msg(b0: u8) -> IpcMessage {
     let mut payload = [0u8; 64];
     payload[0] = b0;
-    IpcMessage { src: 0xBAD, dst: 0, payload, flags: 0 }
+    IpcMessage {
+        src: 0xBAD,
+        dst: 0,
+        payload,
+        flags: 0,
+    }
 }
 
 #[test]
@@ -33,7 +38,10 @@ fn tasks_ipc_and_limits() {
     let mut out = msg(0);
     unsafe { ipc_recv(0, &mut out).unwrap() };
     assert_eq!(out.payload[0], 7);
-    assert_eq!(out.src, a, "src deve ser o PID do remetente, nao o do payload");
+    assert_eq!(
+        out.src, a,
+        "src deve ser o PID do remetente, nao o do payload"
+    );
 
     // fila vazia: NotReady
     assert_eq!(unsafe { ipc_recv(0, &mut out) }, Err(KernelError::NotReady));

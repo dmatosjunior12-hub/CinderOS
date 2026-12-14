@@ -29,9 +29,9 @@ pub enum ElfOp {
 pub enum ElfResult {
     Ok = 0,
     NotReady = 1, // servidor/estrutura não disponível ainda
-    Denied = 2, // sem permissão PMP para o arquivo
+    Denied = 2,   // sem permissão PMP para o arquivo
     NotFound = 3, // arquivo `.elf` não encontrado
-    Invalid = 4, // arquivo `.elf` inválido ou corrompido
+    Invalid = 4,  // arquivo `.elf` inválido ou corrompido
 }
 
 /// Requisição de carregamento ELF (cabeça do payload da `IpcMessage`).

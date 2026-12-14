@@ -13,20 +13,20 @@ use syscall_abi::{IpcMessage, KernelError, KernelResult, Syscall};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeriphOp {
     UartWrite = 1,
-    UartRead  = 2,
+    UartRead = 2,
     GpioWrite = 3,
-    GpioRead  = 4,
-    SpiXfer   = 5,
-    I2cXfer   = 6,
+    GpioRead = 4,
+    SpiXfer = 5,
+    I2cXfer = 6,
 }
 
 /// Resultado de uma operação de periférico.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeriphResult {
-    Ok      = 0,
+    Ok = 0,
     NotReady = 1, // hardware/PMP não disponível ainda
-    Denied   = 2, // sem permissão PMP para o endereço
+    Denied = 2,   // sem permissão PMP para o endereço
 }
 
 /// Requisição de periférico (cabeca do payload da IpcMessage).
@@ -79,11 +79,21 @@ fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn hal_peripherals_entry() -> ! {
     loop {
-        let mut msg = IpcMessage { src: 0, dst: 0, payload: [0; 64], flags: 0 };
+        let mut msg = IpcMessage {
+            src: 0,
+            dst: 0,
+            payload: [0; 64],
+            flags: 0,
+        };
         let ret = syscall(Syscall::IpcRecv, 0, &mut msg as *mut IpcMessage as usize, 0);
         if ret == 0 {
             if let Ok(resp) = handle_ipc(&msg) {
-                syscall(Syscall::IpcSend, msg.src, &resp as *const IpcMessage as usize, 0);
+                syscall(
+                    Syscall::IpcSend,
+                    msg.src,
+                    &resp as *const IpcMessage as usize,
+                    0,
+                );
             }
         }
         syscall(Syscall::Yield, 0, 0, 0);

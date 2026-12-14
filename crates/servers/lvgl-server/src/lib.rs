@@ -121,11 +121,7 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
             } else {
                 let copy_len = buf_len.min(unsafe { FRAMEBUFFER.0.len() });
                 unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        buf_ptr,
-                        FRAMEBUFFER.0.as_mut_ptr(),
-                        copy_len,
-                    );
+                    core::ptr::copy_nonoverlapping(buf_ptr, FRAMEBUFFER.0.as_mut_ptr(), copy_len);
                 }
                 LvglResp {
                     result: LvglResult::Ok,
@@ -162,10 +158,7 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
         flags: 0,
     };
     unsafe {
-        core::ptr::write_unaligned(
-            resp_msg.payload.as_mut_ptr() as *mut LvglResp,
-            resp,
-        );
+        core::ptr::write_unaligned(resp_msg.payload.as_mut_ptr() as *mut LvglResp, resp);
     }
     Ok(resp_msg)
 }
@@ -210,7 +203,7 @@ pub fn lvgl_launcher_draw() -> KernelResult<()> {
                 let x0 = start_x + col * (icon_w + gap);
                 let y0 = start_y + row * (icon_h + gap);
                 fb_rect(x0, y0, x0 + icon_w, y0 + icon_h, 0xFFE0); // amarelo
-                // Borda preta ao redor do ícone.
+                                                                   // Borda preta ao redor do ícone.
                 fb_rect(x0, y0, x0 + icon_w, y0 + 2, 0x0000);
                 fb_rect(x0, y0, x0 + 2, y0 + icon_h, 0x0000);
                 fb_rect(x0 + icon_w - 2, y0, x0 + icon_w, y0 + icon_h, 0x0000);
@@ -268,15 +261,18 @@ pub extern "C" fn lvgl_server_entry() -> ! {
             flags: 0,
         };
 
-        let ret = unsafe {
-            syscall(Syscall::IpcRecv, 0, &mut msg as *mut IpcMessage as usize, 0)
-        };
+        let ret = unsafe { syscall(Syscall::IpcRecv, 0, &mut msg as *mut IpcMessage as usize, 0) };
 
         if ret == 0 {
             if let Ok(resp) = handle_ipc(&msg) {
                 // Responde de volta ao remetente original.
                 unsafe {
-                    syscall(Syscall::IpcSend, msg.src, &resp as *const IpcMessage as usize, 0);
+                    syscall(
+                        Syscall::IpcSend,
+                        msg.src,
+                        &resp as *const IpcMessage as usize,
+                        0,
+                    );
                 }
             }
         }

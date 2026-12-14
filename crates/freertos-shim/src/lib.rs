@@ -64,7 +64,12 @@ pub extern "C" fn xTaskCreate(
     // para que o kernel configure `mepc` e o `mret` volte para aqui.
     // `pv_parameters` passa como `pv` (a0) para a tarefa.
     let ret = unsafe {
-        syscall(Syscall::Spawn, pv_parameters as usize, ux_priority as usize, px_task_code as usize)
+        syscall(
+            Syscall::Spawn,
+            pv_parameters as usize,
+            ux_priority as usize,
+            px_task_code as usize,
+        )
     };
     let ok = ret != 0;
     if ok && !px_created_task.is_null() {
@@ -86,9 +91,7 @@ pub extern "C" fn vTaskDelete(x_task_to_delete: TaskHandle_t) {
 /// Atraso de ticks. Mapeia para `SYS_SLEEP` (`a0` = ticks).
 #[no_mangle]
 pub extern "C" fn vTaskDelay(x_ticks_to_delay: TickType_t) {
-    unsafe {
-        syscall(Syscall::Sleep, x_ticks_to_delay as usize, 0, 0)
-    };
+    unsafe { syscall(Syscall::Sleep, x_ticks_to_delay as usize, 0, 0) };
 }
 
 /// Contador de ticks do sistema.
@@ -102,7 +105,9 @@ pub extern "C" fn xTaskGetTickCount() -> TickType_t {
 #[link_section = ".user.text"]
 fn queue_dummy() -> ! {
     loop {
-        unsafe { core::arch::asm!("wfi"); }
+        unsafe {
+            core::arch::asm!("wfi");
+        }
     }
 }
 
@@ -162,7 +167,14 @@ pub extern "C" fn xQueueGenericSend(
     }
     let start = xTaskGetTickCount();
     loop {
-        let ret = unsafe { syscall(Syscall::IpcSend, queue_id, &msg as *const IpcMessage as usize, 0) };
+        let ret = unsafe {
+            syscall(
+                Syscall::IpcSend,
+                queue_id,
+                &msg as *const IpcMessage as usize,
+                0,
+            )
+        };
         if ret == 0 {
             return pdPASS;
         }
@@ -202,11 +214,22 @@ pub extern "C" fn xQueueReceive(
             payload: [0; IPC_PAYLOAD],
             flags: 0,
         };
-        let ret = unsafe { syscall(Syscall::IpcRecv, queue_id, &mut msg as *mut IpcMessage as usize, 0) };
+        let ret = unsafe {
+            syscall(
+                Syscall::IpcRecv,
+                queue_id,
+                &mut msg as *mut IpcMessage as usize,
+                0,
+            )
+        };
         if ret == 0 {
             let copy_len = item_size.min(IPC_PAYLOAD);
             unsafe {
-                core::ptr::copy_nonoverlapping(msg.payload.as_ptr(), pv_buffer as *mut u8, copy_len);
+                core::ptr::copy_nonoverlapping(
+                    msg.payload.as_ptr(),
+                    pv_buffer as *mut u8,
+                    copy_len,
+                );
             }
             return pdPASS;
         }

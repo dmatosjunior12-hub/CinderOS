@@ -10,9 +10,9 @@ use core::arch::global_asm;
 
 use arch_riscv::RiscvArch;
 use kernel::arch::Arch as _;
+use servers_hal_peripherals::hal_peripherals_entry;
 use servers_lvgl_server::lvgl_server_entry;
 use servers_vfs_server::vfs_server_entry;
-use servers_hal_peripherals::hal_peripherals_entry;
 
 // Símbolos exportados pelo linker script `memory.x` (endereços, não conteúdo).
 extern "C" {
@@ -31,7 +31,9 @@ extern "C" {
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {
-        unsafe { core::arch::asm!("wfi"); }
+        unsafe {
+            core::arch::asm!("wfi");
+        }
     }
 }
 
@@ -64,8 +66,8 @@ pub extern "C" fn rust_main() -> ! {
             core::ptr::copy_nonoverlapping(src, dst, count);
         }
         let bss = core::ptr::addr_of!(_skernel_bss) as *mut u8;
-        let bss_count = core::ptr::addr_of!(_ekernel_bss) as usize
-            - core::ptr::addr_of!(_skernel_bss) as usize;
+        let bss_count =
+            core::ptr::addr_of!(_ekernel_bss) as usize - core::ptr::addr_of!(_skernel_bss) as usize;
         core::ptr::write_bytes(bss, 0, bss_count);
 
         // Zera as pilhas de usuário (.user.stacks) para não nascerem com lixo.
@@ -76,8 +78,8 @@ pub extern "C" fn rust_main() -> ! {
 
         // Zera .user.bss (framebuffer, FILES, etc.) para não nascer com lixo.
         let ubss = core::ptr::addr_of!(_suser_bss) as *mut u8;
-        let ubss_count = core::ptr::addr_of!(_euser_bss) as usize
-            - core::ptr::addr_of!(_suser_bss) as usize;
+        let ubss_count =
+            core::ptr::addr_of!(_euser_bss) as usize - core::ptr::addr_of!(_suser_bss) as usize;
         core::ptr::write_bytes(ubss, 0, ubss_count);
     }
 
@@ -89,12 +91,14 @@ pub extern "C" fn rust_main() -> ! {
     let init_entry: usize = init_task as *const () as usize;
     let init_pid = match kernel::add_task(1, 0, init_entry) {
         Ok(pid) => pid,
-        Err(_) => loop { core::hint::spin_loop(); },
+        Err(_) => loop {
+            core::hint::spin_loop();
+        },
     };
     let _idle_pid = kernel::add_task(0, 0, idle_task as *const () as usize);
     let _lvgl_pid = kernel::add_task(1, 0, lvgl_server_entry as *const () as usize);
     let _vfs_pid = kernel::add_task(1, 0, vfs_server_entry as *const () as usize);
-let _hal_pid = kernel::add_task(1, 0, hal_peripherals_entry as *const () as usize);
+    let _hal_pid = kernel::add_task(1, 0, hal_peripherals_entry as *const () as usize);
 
     // Arma o timer. MPIE será setado no trap_handler antes de cada mret.
     RiscvArch::set_timer(kernel::TICK_MS);
@@ -152,7 +156,9 @@ fn init_task() -> ! {
 #[link_section = ".user.text"]
 fn idle_task() -> ! {
     loop {
-        unsafe { core::arch::asm!("wfi"); }
+        unsafe {
+            core::arch::asm!("wfi");
+        }
     }
 }
 

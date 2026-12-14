@@ -30,8 +30,8 @@ pub enum JsOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsResult {
     Ok = 0,
-    NotReady = 1, // motor JS não disponível ainda
-    Denied = 2, // permissão PMP negada para o script
+    NotReady = 1,    // motor JS não disponível ainda
+    Denied = 2,      // permissão PMP negada para o script
     ScriptError = 3, // exceção de tempo de execução JS
 }
 
