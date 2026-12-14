@@ -37,9 +37,12 @@ jobs:
           sys.exit(1 if any(a < end for a in hits.values()) else 0)
           EOF
 
-      - run: |
+      - name: instalar QEMU
+        run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-misc
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-riscv \
+            || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-misc
+          qemu-system-riscv32 --version
 
       - name: boot no QEMU (banner + contador)
         run: |
