@@ -59,14 +59,14 @@ SECTIONS
     {
         KEEP(*(.init));
         KEEP(*(.trap));
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *hal_peripherals* *compiler_builtins*) .kernel.text .kernel.text.*);
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *hal_peripherals* *compiler_builtins*) .text .text.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .kernel.text .kernel.text.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .text .text.*);
     } > FLASH_KERNEL
 
     .kernel.rodata : ALIGN(4)
     {
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *hal_peripherals* *compiler_builtins*) .kernel.rodata .kernel.rodata.*);
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *hal_peripherals* *compiler_builtins*) .rodata .rodata.* .srodata .srodata.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .kernel.rodata .kernel.rodata.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .rodata .rodata.* .srodata .srodata.*);
     } > FLASH_KERNEL
 
     /* Dados inicializados do Microkernel */
@@ -74,8 +74,8 @@ SECTIONS
     {
         __global_pointer$ = . + 0x800;
         _skernel_data = .;
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *hal_peripherals* *compiler_builtins*) .kernel.data .kernel.data.*);
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *hal_peripherals* *compiler_builtins*) .data .data.* .sdata .sdata.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .kernel.data .kernel.data.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .data .data.* .sdata .sdata.*);
         _ekernel_data = .;
     } > RAM_KERNEL AT > FLASH_KERNEL
 
@@ -85,29 +85,40 @@ SECTIONS
     .kernel.bss (NOLOAD) : ALIGN(4)
     {
         _skernel_bss = .;
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *hal_peripherals* *compiler_builtins*) .kernel.bss .kernel.bss.*);
-        *(EXCLUDE_FILE(*lvgl_server* *vfs_server* *hal_peripherals* *compiler_builtins*) .bss .bss.* .sbss .sbss.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .kernel.bss .kernel.bss.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .bss .bss.* .sbss .sbss.*);
         *(COMMON);
         _ekernel_bss = .;
     } > RAM_KERNEL
+
+    /* Pilha dedicada do Kernel (Modo Machine) no topo de RAM_KERNEL */
+    .kernel.stack (NOLOAD) : ALIGN(16)
+    {
+        . += 16K;
+        _kernel_stack_top = .;
+    } > RAM_KERNEL
+
+    . = ALIGN(4096);
+    _suser_start = .;
 
     /* Código e dados dos Servidores em Espaço de Usuário */
     .user.text : ALIGN(16)
     {
         *compiler_builtins*(.text .text.*);
         *(.user.text .user.text.*);
-        *lvgl_server*(.text .text.*);
-        *hal_peripherals*(.text .text.*);
-        *vfs_server*(.text .text.*);
+        *servers_lvgl_server*(.text .text.*);
+        *servers_hal_peripherals*(.text .text.*);
+        *servers_vfs_server*(.text .text.*);
+        _euser_text = .;
     } > FLASH_USER
 
     .user.rodata : ALIGN(16)
     {
         *(.user.rodata .user.rodata.*);
         *compiler_builtins*(.rodata .rodata.*);
-        *lvgl_server*(.rodata .rodata.*);
-        *hal_peripherals*(.rodata .rodata.*);
-        *vfs_server*(.rodata .rodata.*);
+        *servers_lvgl_server*(.rodata .rodata.*);
+        *servers_hal_peripherals*(.rodata .rodata.*);
+        *servers_vfs_server*(.rodata .rodata.*);
     } > FLASH_USER
 
     /* Pool de Alocação para Stacks e Heaps das Tarefas de Usuário */
@@ -123,9 +134,9 @@ SECTIONS
         _suser_bss = .;
         *(.user.bss .user.bss.*);
         *compiler_builtins*(.bss .bss.* .sbss .sbss.*);
-        *lvgl_server*(.bss .bss.* .sbss .sbss.*);
-        *hal_peripherals*(.bss .bss.* .sbss .sbss.*);
-        *vfs_server*(.bss .bss.* .sbss .sbss.*);
+        *servers_lvgl_server*(.bss .bss.* .sbss .sbss.*);
+        *servers_hal_peripherals*(.bss .bss.* .sbss .sbss.*);
+        *servers_vfs_server*(.bss .bss.* .sbss .sbss.*);
         _euser_bss = .;
     } > RAM_USER
 

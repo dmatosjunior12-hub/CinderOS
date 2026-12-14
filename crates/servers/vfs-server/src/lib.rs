@@ -73,10 +73,13 @@ struct OpenFile {
 }
 
 /// Tabela estática de arquivos (RAMFS).
+#[link_section = ".user.bss"]
 static mut FILES: [FileEntry; MAX_FILES] = unsafe { core::mem::zeroed() };
 /// Tabela de descritores abertos.
+#[link_section = ".user.bss"]
 static mut OPEN_FILES: [OpenFile; MAX_OPEN_FILES] = unsafe { core::mem::zeroed() };
 /// Número de arquivos registrados.
+#[link_section = ".user.bss"]
 static mut FILE_COUNT: usize = 0;
 
 /// Inicializa o RAMFS com arquivos de exemplo.
@@ -102,6 +105,7 @@ fn ramfs_init() {
 }
 
 /// Registra um arquivo no RAMFS.
+#[link_section = ".user.text"]
 fn add_file(name: &[u8], content: &[u8]) {
     unsafe {
         if FILE_COUNT >= MAX_FILES {
@@ -434,6 +438,7 @@ pub fn vfs_init() -> KernelResult<()> {
 
 /// Entry point da tarefa servidor VFS. Faz loop recebendo mensagens IPC
 /// de qualquer origem (`src = 0`) e despachando para `handle_ipc`.
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn vfs_server_entry() -> ! {
     unsafe { vfs_init().ok() };

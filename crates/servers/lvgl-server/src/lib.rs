@@ -59,12 +59,14 @@ pub const FB_BPP: usize = 2; // RGB565
 #[repr(align(16))]
 struct Framebuffer([u8; FB_WIDTH * FB_HEIGHT * FB_BPP]);
 
+#[link_section = ".user.bss"]
 static mut FRAMEBUFFER: Framebuffer = Framebuffer([0; FB_WIDTH * FB_HEIGHT * FB_BPP]);
 
 /// Cor de fundo padrão (preto RGB565).
 const BG_COLOR: u16 = 0x0000;
 
 /// Inicializa o framebuffer com uma cor sólida.
+#[link_section = ".user.text"]
 fn fb_fill(color: u16) {
     unsafe {
         let lo = color as u8;
@@ -79,6 +81,7 @@ fn fb_fill(color: u16) {
 }
 
 /// Desenha um retângulo preenchido no framebuffer.
+#[link_section = ".user.text"]
 fn fb_rect(x0: usize, y0: usize, x1: usize, y1: usize, color: u16) {
     unsafe {
         let lo = color as u8;
@@ -248,6 +251,7 @@ unsafe fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
 
 /// Entry point da tarefa servidor LVGL. Faz loop recebendo mensagens IPC
 /// de qualquer origem (`src = 0`) e despachando para `handle_ipc`.
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn lvgl_server_entry() -> ! {
     unsafe { lvgl_init().ok() };
