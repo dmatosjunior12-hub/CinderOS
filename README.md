@@ -1,6 +1,6 @@
 # CinderOS — Microkernel Rust no_std para RISC-V (ESP32-C3/C6 / QEMU virt)
 
-Microkernel escrito em Rust [`#![no_std]`], com isolamento de espaço de usuário via **PMP** (Physical Memory Protection) no RISC-V, escalonador O(1) por prioridade, filas IPC estáticas (sem alocação dinâmica) e suporte a múltiplas arquiteturas via trait `Arch`.
+Microkernel escrito em Rust [`#![no_std]`], com isolamento de espaço de usuário via **PMP** (Physical Memory Protection) no RISC-V, escalonador por varredura limitada por `MAX_TASKS=16`, filas IPC estáticas (sem alocação dinâmica) e suporte a múltiplas arquiteturas via trait `Arch`.
 
 **Alvo primário:** `riscv32imac-unknown-none-elf` (QEMU virt, ESP32-C3/C6)  
 **Toolchain:** `cargo 1.93.1`, target `riscv32imac-unknown-none-elf`  
@@ -15,9 +15,10 @@ Microkernel escrito em Rust [`#![no_std]`], com isolamento de espaço de usuári
 | `crates/kernel` | Núcleo agnóstico: `trait Arch`, escalonador O(1), filas IPC estáticas (`MAX_TASKS=16`, `IPC_Q=4`), dispatcher de syscalls, estado das tarefas |
 | `crates/arch-riscv` | Implementação RISC-V: `trap.S`, `_start`, `trap_handler`, PMP, timer CLINT, troca de contexto via `mret` |
 | `crates/arch-arm` | Implementação ARM (estrutura paralela) |
-| `crates/syscall-abi` | ABI compartilhada: enum `Syscall`, struct `IpcMessage` (64 bytes), `KernelError`, `KernelResult` |
+| `crates/syscall-abi` | ABI compartilhada: enum `Syscall`, struct `IpcMessage` (payload de 64 bytes, 76 bytes no rv32), `KernelError`, `KernelResult` |
 | `crates/freertos-shim` | 9 símbolos `#[no_mangle]` traduzindo chamadas FreeRTOS para syscalls via `ecall` |
 | `crates/servers/hal-peripherals` | Servidor de periféricos User Mode (UART, GPIO, SPI, I2c via IPC) |
+| `crates/servers/net-server` | Servidor de rede (stub vazio; sem implementação ainda) |
 | `crates/servers/vfs-server` | Servidor de sistema de arquivos (Open/Read/Write/Stat/Readdir/Close via IPC) |
 | `crates/servers/lvgl-server` | Servidor gráfico (DispFlush/IndevRead/LauncherDraw via IPC) |
 | `crates/servers/js-runtime-server` | Runtime JS (Eval/Require/Call/GarbageCollect via IPC) |
@@ -83,18 +84,20 @@ Definido em `memory-qemu.x`. RAM em `0x8000_0000` (64M):
              .kernel.data
              .kernel.bss    TASKS, FRAMES, NEXT_MEPC, etc.
              .kernel.stack  Pilha dedicada do kernel (16K)
-0x8000_8000  _suser_start   Início dos dados de usuário (após .user.text)
              .user.text     Código de tarefas (U-mode) — símbolo _suser_text
                                 _euser_text = fim do .user.text
              .user.rodata   Dados só-leitura de tarefas
+                             _euser_rodata = fim do .user.rodata
              .user.bss      Dados não inicializados de tarefas
              .user.stacks   Pilhas de tarefas (4 KB cada)
-             .user.pool     Pool de alocação (32M)
+0x8000_8000  _suser_text    Início do código de usuário (após .kernel.stack)
+0x8400_0000  _kernel_prot_end = fim da área protegida do kernel
 0x8400_0000  _kernel_ram_end = 0x8000_0000 + 64M
 ```
 
 **PMP:** Região de código das tarefas = `[_suser_text, _euser_text)` (RX).  
-Região de dados = `t.data` (stack) + `t.mmio` (periféricos mapeados).  
+Região de dados de usuário = seções `.user.bss`, `.user.stacks` (após `_suser_text`).  
+`_kernel_prot_end` delimita a área protegida do kernel para `valid_user_ptr`.  
 UART NS16550 em `0x1000_0000` (janela RW inicial).
 
 ---
@@ -109,10 +112,11 @@ UART NS16550 em `0x1000_0000` (janela RW inicial).
 | 3 | `IpcSend` | Envia mensagem IPC (64 bytes) |
 | 4 | `IpcRecv` | Recebe mensagem IPC |
 | 5 | `IpcCall` | Síncrono: send + recv |
-| 6 | `IrqBind` | Associa IRQ a handler |
+| 6 | `IrqBind` | Associa IRQ a handler (stub, NotReady) |
 | 7 | `Invalid` | Reservado |
 | 8 | `GetTickCount` | Retorna tick global |
 | 9 | `Delete` | Remove tarefa |
+| 5 | `IpcCall` | Síncrono: send + recv (stub, NotReady) |
 
 ---
 

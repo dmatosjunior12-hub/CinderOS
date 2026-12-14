@@ -6,7 +6,7 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 
 ## Fase 1 — Fundação Bare-Metal, trait Arch e Boot — CONCLUÍDA
 - Cargo Workspace (`crates/`), `.cargo/config.toml` (target riscv32, `memory.x`, runner QEMU), `memory.x` com FLASH/RAM_KERNEL/RAM_IPC_SHM/RAM_USER.
-- `kernel/src/lib.rs`: `trait Arch`, Task/scheduler O(1), filas IPC estáticas (`MAX_TASKS=8`, `IPC_Q=4`), `syscall_handler`.
+- `kernel/src/lib.rs`: `trait Arch`, Task/scheduler, filas IPC estáticas (`MAX_TASKS=16`, `IPC_Q=4`), `syscall_handler`.
 - `arch-riscv/src/trap.S`: salva/restaura 30 GPRs, despacha `ecall`/timer para `trap_handler` (Rust).
 - `arch-riscv/src/main.rs`: `_start`, banner UART, panic handler.
 - Critério de aceite (banner + 2 tarefas via timer) depende de QEMU/placa — não executável aqui.
@@ -76,12 +76,37 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 
 ## Status honesto — o que está implementado vs pendente
 
-O que está implementado: kernel com scheduler O(1), filas IPC estáticas, syscalls (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind/GetTickCount/Delete), task stack 4 KB, PMP com janela UART-only (CLINT negado), syscalls 8 e 9 mapeadas, stacks rodando em U-mode, `hal-peripherals` como tarefa de boot, `--no-relax` nos rustflags, `cargo check` passando para `riscv32imac-unknown-none-elf`.
+O que está implementado: kernel com scheduler por varredura limitada, filas IPC estáticas, syscalls (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind/GetTickCount/Delete), task stack 4 KB, PMP com janela UART-only (CLINT negado), syscalls 8 e 9 mapeadas, stacks rodando em U-mode, `hal-peripherals` como tarefa de boot, `--no-relax` nos rustflags, `cargo check` passando para `riscv32imac-unknown-none-elf`.
 
-5 débitos reais:
-1. `valid_ptr` acessa RAM do kernel em vez de apenas memória de usuário (linker-symbol `extern` gated por `target_arch` corrige compilação host, mas não valida endereço real).
-2. Trap handler roda na stack da tarefa (4 KB) sem `sscratch` + stack de kernel dedicado — risco de overflow.
-3. `kill_current` pode deixar a tarefa no PC 0 e loopar (task_exit nunca mata de fato).
-4. `panic_handler` está em `.kernel.text` — não está protegido pela separação de seções `.user.*`.
-5. `MAX_TASKS=8` é o teto real (3 slots livres para o shim FreeRTOS). `Spawn` com `a2 == 0` rejeita entrada nula (retorna 0) — comportamento desejado, não débito.
-6. PID reciclado por índice de slot (`PID = slot + 1`): um handle de fila antigo pode apontar para uma tarefa nova no mesmo slot. Aceitável por ora; subir `MAX_TASKS` para 16 se precisar de mais filas.
+### Patches aplicados (sessão 2026-12-14)
+
+Patches 1-8 aplicados, commitados e pushados para `origin/master`, com CI verde em cada um (incluindo boot QEMU com banner `fase 6 (PMP + U-mode isolado) pronto` e contador preemptado pelo timer):
+
+- **Patch 1**: boot QEMU — PMP cobre `.user.rodata`, grain 4 KiB, `_kernel_prot_end`, validações Spawn/Delete
+- **Patch 2**: trap_handler — só MTIP avança tick, MPP==3 para, idle imortal
+- **Patch 3**: servidores — nunca decodificar payload como enum (evita UB discriminante)
+- **Patch 4**: vfs-server `handle_ipc` rewrite (owner checks, dados inline) + micro-fix: eliminação de `core::slice::index_mut` via aritmética de ponteiro (corre step `nm` do CI sob LTO fat), `#[allow(dead_code)]` em `find_file`
+- **Patch 5**: lvgl-server — `lvgl_disp_flush_cb` virou `pub unsafe fn` + doc `# Safety`; `arg0` → `_arg0`, removido `let _ = arg0;`
+- **Patch 6**: hal-peripherals — `handle_ipc` retorna `Ok` com `PeriphResult::NotReady` no payload (não descarta resposta)
+- **Patch 7**: freertos-shim — `#[link_section = ".user.text"]` em 9 funções + `.user.bss` em `QUEUE_ITEM_SIZE`
+- **Patch 8**: timer — leitura consistente hi/lo/hi do mtime com retry; constante nomeada `MTIME_HZ = 10_000_000`
+
+### Armadilha conhecida — step `nm` do CI
+
+O LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.kernel.text` (abaixo de `_ekernel_bss`) e quebrar o step `nm` do CI. A solução foi trocar indexação de array por aritmética de ponteiro (`as_ptr().add` / `as_mut_ptr().add`) no VFS, não apenas ajustar linker scripts (ver commits `5c28411` e `2031af4`).
+
+### Débitos restantes (backlog em ordem)
+
+1. **PATCH 10 (recomendado):** gates `#[cfg(target_arch = "riscv32")]` para compilar/testar no host e rodar testes de `encode_pmp`.
+2. Limpeza de código morto: `Task.sp`/`entry`/`restarts`, `NEXT_SP`, deps de workspace não usadas, `net-server` vazio (stub), `arch-arm` stub.
+3. `.user.bss` por tarefa (maior mudança arquitetural restante — merece spec antes de código).
+4. IPC bloqueante / `IpcCall` de verdade.
+5. Syscalls de cópia validada.
+6. Camada de placa ESP32-C3/C6 + imagem bootável.
+
+### Itens já resolvidos (não são mais débitos)
+
+- `valid_ptr` existe e usa `_kernel_prot_end` (não `_kernel_ram_end`) para validação.
+- `kill_current` funciona via Zombie + `Delete`.
+- `MAX_TASKS=16` já está em vigor (não mais 8).
+- `IpcSend` carimba `msg.src` com `current_pid`.
