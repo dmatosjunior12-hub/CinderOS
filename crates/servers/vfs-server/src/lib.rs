@@ -70,6 +70,7 @@ struct FileEntry {
 struct OpenFile {
     file_index: usize, // índice em FILES, ou USIZE_MAX se livre
     offset: usize,
+    owner: usize, // PID do dono do fd (apenas ele pode ler/escrever/fechar)
 }
 
 /// Tabela estática de arquivos (RAMFS).
@@ -88,6 +89,8 @@ fn ramfs_init() {
         FILE_COUNT = 0;
         for f in OPEN_FILES.iter_mut() {
             f.file_index = usize::MAX;
+            f.offset = 0;
+            f.owner = 0;
         }
 
         // Arquivo de texto de exemplo.
@@ -142,9 +145,10 @@ fn find_file(name: &[u8]) -> usize {
                 }
                 match_len += 1;
             }
-            // Deve corresponder exatamente (nome completo, terminador ou fim de name).
+            // Deve corresponder exatamente (nome completo + terminador nulo).
             if match_len == name.len()
-                && (match_len == 32 || entry.name[match_len] == 0 || match_len == name.len())
+                && match_len < 32
+                && entry.name[match_len] == 0
             {
                 return i;
             }
@@ -171,6 +175,7 @@ fn free_fd(fd: usize) {
         unsafe {
             OPEN_FILES[fd].file_index = usize::MAX;
             OPEN_FILES[fd].offset = 0;
+            OPEN_FILES[fd].owner = 0;
         }
     }
 }
@@ -194,7 +199,7 @@ unsafe fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
 /// Abre um arquivo. `path` aponta para uma string terminada em zero na memória do chamador.
 /// Como não temos acesso direto à memória do chamador, usamos `arg0` como ponteiro para
 /// o caminho (validado pelo PMP pelo kernel se necessário).
-fn vfs_open(_path_ptr: usize, _flags: u32) -> KernelResult<usize> {
+fn vfs_open(_path_ptr: usize, _flags: u32, owner: usize) -> KernelResult<usize> {
     // Nesta implementação simplificada, não fazemos cópia do caminho do chamador.
     // Em produção, validaríamos o ponteiro com PMP e copiaríamos o caminho.
     // Aqui, usamos arg1 como índice direto do arquivo (0 = hello.txt, 1 = config.txt).
@@ -209,6 +214,7 @@ fn vfs_open(_path_ptr: usize, _flags: u32) -> KernelResult<usize> {
     unsafe {
         OPEN_FILES[fd].file_index = file_idx;
         OPEN_FILES[fd].offset = 0;
+        OPEN_FILES[fd].owner = owner;
     }
     Ok(fd)
 }
@@ -223,13 +229,13 @@ fn _arg0_to_file_index(idx: usize) -> usize {
 }
 
 /// Lê bytes de um arquivo aberto.
-fn vfs_read(fd: usize, buf: &mut [u8]) -> KernelResult<usize> {
+fn vfs_read(fd: usize, buf: &mut [u8], owner: usize) -> KernelResult<usize> {
     if fd >= MAX_OPEN_FILES {
         return Err(KernelError::InvalidTask);
     }
     unsafe {
         let of = &OPEN_FILES[fd];
-        if of.file_index == usize::MAX {
+        if of.file_index == usize::MAX || of.owner != owner {
             return Err(KernelError::InvalidTask);
         }
         let entry = &FILES[of.file_index];
@@ -246,13 +252,13 @@ fn vfs_read(fd: usize, buf: &mut [u8]) -> KernelResult<usize> {
 }
 
 /// Escreve bytes em um arquivo aberto.
-fn vfs_write(fd: usize, buf: &[u8]) -> KernelResult<usize> {
+fn vfs_write(fd: usize, buf: &[u8], owner: usize) -> KernelResult<usize> {
     if fd >= MAX_OPEN_FILES {
         return Err(KernelError::InvalidTask);
     }
     unsafe {
         let of = &OPEN_FILES[fd];
-        if of.file_index == usize::MAX {
+        if of.file_index == usize::MAX || of.owner != owner {
             return Err(KernelError::InvalidTask);
         }
         let entry = &mut FILES[of.file_index];
@@ -270,10 +276,9 @@ fn vfs_write(fd: usize, buf: &[u8]) -> KernelResult<usize> {
     }
 }
 
-/// Estatística de um arquivo/diretório.
-fn vfs_stat(name: &[u8]) -> KernelResult<VfsStat> {
-    let idx = find_file(name);
-    if idx == usize::MAX {
+/// Estatística de um arquivo/diretório por índice.
+fn vfs_stat(idx: usize) -> KernelResult<VfsStat> {
+    if idx >= unsafe { FILE_COUNT } {
         return Err(KernelError::InvalidTask);
     }
     unsafe {
@@ -294,12 +299,12 @@ fn vfs_readdir(_path: &[u8]) -> KernelResult<VfsDirEntry> {
 }
 
 /// Fecha um arquivo aberto.
-fn vfs_close(fd: usize) -> KernelResult<()> {
+fn vfs_close(fd: usize, owner: usize) -> KernelResult<()> {
     if fd >= MAX_OPEN_FILES {
         return Err(KernelError::InvalidTask);
     }
     unsafe {
-        if OPEN_FILES[fd].file_index == usize::MAX {
+        if OPEN_FILES[fd].file_index == usize::MAX || OPEN_FILES[fd].owner != owner {
             return Err(KernelError::InvalidTask);
         }
         free_fd(fd);
@@ -335,10 +340,15 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
     };
     let (op, arg0, arg1, _arg2) = (msg.payload[0], rd(sz), rd(2 * sz), rd(3 * sz));
 
+    // Buffer para dados inline de Read (depois do header VfsResp na resposta).
+    let mut data = [0u8; 64];
+    let mut data_len = 0usize;
+
     let resp = match op {
         1 /*Open*/ => {
             // arg0 = ponteiro do caminho (não usamos diretamente, usamos arg1 como índice)
-            match vfs_open(arg1 as _, 0) {
+            // msg.src = dono do fd
+            match vfs_open(arg1 as _, 0, msg.src) {
                 Ok(fd) => VfsResp {
                     result: VfsResult::Ok,
                     arg0: fd,
@@ -352,7 +362,8 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
             }
         }
         2 /*Read*/ => {
-            // arg0 = fd, arg1 = ponteiro do buffer, arg2 = comprimento
+            // arg0 = fd, arg1 = comprimento
+            // Devolve os bytes APÓS o header VfsResp no payload; vfs_read já avança o offset.
             let fd = arg0;
             if fd >= MAX_OPEN_FILES {
                 VfsResp {
@@ -361,38 +372,45 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
                     arg1: 0,
                 }
             } else {
-                unsafe {
-                    let of = &OPEN_FILES[fd];
-                    if of.file_index == usize::MAX {
-                        VfsResp {
-                            result: VfsResult::Denied,
-                            arg0: 0,
-                            arg1: 0,
-                        }
-                    } else {
-                        let entry = &FILES[of.file_index];
-                        let remaining = entry.size.saturating_sub(of.offset);
-                        let copy_len = arg1.min(remaining).min(64); // limitar a 64 bytes por mensagem
-                        // Nota: não podemos escrever diretamente na memória do chamador
-                        // sem validar PMP. Aqui retornamos o tamanho disponível.
-                        let _ = entry;
+                let cap = 64 - core::mem::size_of::<VfsResp>();
+                let want = arg1.min(cap);
+                match vfs_read(fd, &mut data[..want], msg.src) {
+                    Ok(n) => {
+                        data_len = n;
                         VfsResp {
                             result: VfsResult::Ok,
-                            arg0: copy_len,
+                            arg0: n,
                             arg1: 0,
                         }
                     }
+                    Err(e) => VfsResp {
+                        result: VfsResult::Denied,
+                        arg0: e as usize,
+                        arg1: 0,
+                    },
                 }
             }
         }
-        3 /*Write*/ => VfsResp {
-            result: VfsResult::NotReady,
-            arg0: 0,
-            arg1: 0,
-        },
+        3 /*Write*/ => {
+            // Dados do cliente vêm inline após o header VfsReq do payload.
+            let hdr = core::mem::size_of::<VfsReq>();
+            let n = arg1.min(msg.payload.len() - hdr);
+            match vfs_write(arg0, &msg.payload[hdr..hdr + n], msg.src) {
+                Ok(w) => VfsResp {
+                    result: VfsResult::Ok,
+                    arg0: w,
+                    arg1: 0,
+                },
+                Err(e) => VfsResp {
+                    result: VfsResult::Denied,
+                    arg0: e as usize,
+                    arg1: 0,
+                },
+            }
+        }
         4 /*Stat*/ => {
-            // arg0 = ponteiro do caminho (simplificado: usa arg1 como índice)
-            match vfs_stat(&[arg1 as u8]) {
+            // arg1 = índice do arquivo
+            match vfs_stat(arg1) {
                 Ok(st) => VfsResp {
                     result: VfsResult::Ok,
                     arg0: st.size,
@@ -410,7 +428,7 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
             arg0: 0,
             arg1: 0,
         },
-        6 /*Close*/ => match vfs_close(arg0) {
+        6 /*Close*/ => match vfs_close(arg0, msg.src) {
             Ok(()) => VfsResp {
                 result: VfsResult::Ok,
                 arg0: 0,
@@ -437,6 +455,10 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
     };
     unsafe {
         core::ptr::write_unaligned(resp_msg.payload.as_mut_ptr() as *mut VfsResp, resp);
+    }
+    if data_len > 0 {
+        let off = core::mem::size_of::<VfsResp>();
+        resp_msg.payload[off..off + data_len].copy_from_slice(&data[..data_len]);
     }
     Ok(resp_msg)
 }
