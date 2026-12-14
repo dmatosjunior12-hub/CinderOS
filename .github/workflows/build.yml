@@ -43,11 +43,16 @@ jobs:
 
       - name: boot no QEMU (banner + contador)
         run: |
-          out=$(timeout 20 qemu-system-riscv32 -machine virt -bios none -nographic \
-                  -kernel target/riscv32imac-unknown-none-elf/release/arch-riscv || true)
-          echo "$out"
-          echo "$out" | grep -q "rust-microkernel-os" || { echo "FAIL: banner ausente"; exit 1; }
-          echo "$out" | tr -d '\r' | grep -qE '^[0-9]+$' || { echo "FAIL: contador ausente"; exit 1; }
+          command -v qemu-system-riscv32 >/dev/null || { echo "FAIL: qemu nao instalado"; exit 1; }
+          set +e
+          timeout 20 qemu-system-riscv32 -machine virt -bios none -display none \
+              -monitor none -serial file:boot.log \
+              -kernel target/riscv32imac-unknown-none-elf/release/arch-riscv
+          rc=$?
+          echo "qemu exit code: $rc  (124 = timeout normal, esperado)"
+          cat -v boot.log | head -40
+          tr -d '\r' < boot.log | grep -q "rust-microkernel-os" || { echo "FAIL: banner ausente (rc=$rc)"; exit 1; }
+          tr -d '\r' < boot.log | grep -qE '^[0-9]+$' || { echo "FAIL: contador ausente"; exit 1; }
 
       - name: testes de host (kernel)
         run: cargo test -p kernel --tests --target x86_64-unknown-linux-gnu -- --test-threads=1
