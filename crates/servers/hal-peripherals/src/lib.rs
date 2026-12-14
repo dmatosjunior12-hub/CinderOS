@@ -40,9 +40,25 @@ pub struct PeriphReq {
 }
 
 /// Handler de uma mensagem IPC destinada ao servidor de periféricos.
-/// Em produção valida permissões PMP e acessa MMIO; aqui retorna NotReady.
+/// Em produção valida permissões PMP e acessa MMIO; aqui responde NotReady.
+///
+/// Nao retorna Err(NotReady): isso faria hal_peripherals_entry descartar a
+/// resposta (o `if let Ok` no entry point nao casa). Em vez disso, envia Ok
+/// com PeriphResult::NotReady no payload para o cliente receber resposta.
 pub fn handle_ipc(_msg: &IpcMessage) -> KernelResult<IpcMessage> {
-    Err(KernelError::NotReady) // sem hardware / sem PMP ainda
+    let mut resp_msg = IpcMessage {
+        src: _msg.dst,
+        dst: _msg.src,
+        payload: [0; 64],
+        flags: 0,
+    };
+    unsafe {
+        core::ptr::write_unaligned(
+            resp_msg.payload.as_mut_ptr() as *mut PeriphResult,
+            PeriphResult::NotReady,
+        );
+    }
+    Ok(resp_msg)
 }
 
 /// Escreve um byte no UART (stub: nenhum UART físico nesta compilação).
