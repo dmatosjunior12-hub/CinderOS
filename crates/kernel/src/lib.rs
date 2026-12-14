@@ -102,10 +102,10 @@ static mut GLOBAL_TICK: u64 = 0;
 #[derive(Copy, Clone)]
 struct Stack([usize; 1024]);
 
-/// Pool de pilhas estático (uma por slot de tarefa, 2 KB cada, alinhado 16 B).
+/// Pool de pilhas estático (uma por slot de tarefa, 4 KB cada, alinhado 16 B).
 /// Linkado na seção .user.stacks (acesso de U-mode permitido via PMP).
 #[link_section = ".user.stacks"]
-static mut TASK_STACKS: [Stack; MAX_TASKS] = [Stack([0; 512]); MAX_TASKS];
+static mut TASK_STACKS: [Stack; MAX_TASKS] = [Stack([0; 1024]); MAX_TASKS];
 /// mepc da próxima tarefa a ser restaurado (lido pelo trap.S antes do mret).
 #[no_mangle]
 static mut NEXT_MEPC: usize = 0;
@@ -171,7 +171,7 @@ pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
         let pid = NEXT_PID.load(Ordering::Relaxed);
         NEXT_PID.store(pid + 1, Ordering::Relaxed);
         // Aloca pilha do pool estático; sp aponta para o início do frame (128 B abaixo do topo).
-        let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(512) as usize;
+        let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(1024) as usize;
         let frame_start = stack_top - 32 * 4; // 128 bytes abaixo do topo
         // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
         core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize);   // slot 0: ra
