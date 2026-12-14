@@ -27,6 +27,18 @@ pub enum TaskState {
     Zombie = 3,
 }
 
+/// Região de memória para PMP por tarefa (A2).
+/// `base` é inclusivo, `top` é exclusivo. Permissões R/W/X.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub base: usize,
+    pub top: usize,
+    pub r: bool,
+    pub w: bool,
+    pub x: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct Task {
@@ -48,6 +60,13 @@ pub struct Task {
     pub ipc_head: usize,
     pub ipc_len: usize,
     pub ipc_queue: [Option<IpcMessage>; IPC_Q],
+    // PMP por tarefa (A2): regiões de memória que a tarefa pode acessar em U-mode.
+    pub data: Region,
+    pub mmio: Region,
+    /// Número de reinicializações restantes (A4: restart_current).
+    pub restarts: u8,
+    /// Parâmetro pv passado na criação (a0 na entry).
+    pub pv: usize,
 }
 
 impl Task {
@@ -65,6 +84,10 @@ impl Task {
             ipc_head: 0,
             ipc_len: 0,
             ipc_queue: [None; IPC_Q],
+            data: Region { base: 0, top: 0, r: false, w: false, x: false },
+            mmio: Region { base: 0, top: 0, r: false, w: false, x: false },
+            restarts: 0,
+            pv: 0,
         }
     }
 }
@@ -137,6 +160,12 @@ static mut DEFAULT_TP: usize = 0;
 extern "C" {
     /// Início da janela de usuário (depois da pilha do kernel), alinhado a 4K.
     static _suser_start: u8;
+    /// Fim da seção .user.text (código executável de tarefas).
+    static _euser_text: u8;
+    /// Início da seção .user.bss (dados não inicializados de tarefas/servidores).
+    static _suser_bss: u8;
+    /// Fim da seção .user.bss.
+    static _euser_bss: u8;
     /// Fim da RAM do kernel, definido pelo linker script.
     static _kernel_ram_end: u8;
 }
@@ -186,15 +215,21 @@ pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
         // Pilha de usuário da tarefa: sp começa abaixo do frame inicial de trap.
         let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(1024) as usize;
         let user_sp = stack_top - 32 * 4;
-        // Escreve o frame inicial de trap em FRAMES[slot] (pilha do kernel), não na pilha da tarefa.
-        // ra = task_exit, gp/tp = do boot, a0 = pvParameters, sp = user_sp.
-        // Demais registradores ficam zero (BSS já zerou FRAMES estaticamente).
+        // Região de dados da tarefa: toda a pilha de 4 KB alocada para ela.
+        let stack_start = &TASK_STACKS[slot] as *const Stack as usize;
+        let stack_end = stack_start + core::mem::size_of::<Stack>();
+        // Escreve o frame inicial de trap em FRAMES[slot] (pilha do kernel).
         FRAMES[slot].regs[0] = task_exit as *const () as usize;
         FRAMES[slot].regs[1] = DEFAULT_GP;
         FRAMES[slot].regs[2] = DEFAULT_TP;
         FRAMES[slot].regs[8] = pv;
         FRAMES[slot].regs[30] = user_sp;
-        TASKS[slot] = Some(Task::new(pid, priority, user_sp, entry, CURRENT_PID));
+        let mut task = Task::new(pid, priority, user_sp, entry, CURRENT_PID);
+        task.data = Region { base: stack_start, top: stack_end, r: true, w: true, x: false };
+        task.mmio = Region { base: 0, top: 0, r: false, w: false, x: false };
+        task.restarts = 0;
+        task.pv = pv;
+        TASKS[slot] = Some(task);
         Ok(pid)
     }
 }
@@ -218,6 +253,95 @@ pub unsafe fn set_idle(pid: usize) {
 /// Retorna o PID da tarefa idle (sempre Ready).
 pub fn idle_pid() -> usize {
     unsafe { IDLE_PID }
+}
+
+/// Retorna as 4 regiões de PMP de uma tarefa, indexadas por [código, dados, bss, mmio].
+/// Usado por `Arch::apply_regions` na troca de contexto (A2).
+/// Região 0: .user.rodata + .user.text (executável, somente-leitura).
+/// Região 1: stack da tarefa (leitura/escrita, vindo de `t.data`).
+/// Região 2: .user.bss compartilhado (leitura/escrita).
+/// Região 3: MMIO da tarefa (vindo de `t.mmio`, pode estar zerado).
+pub fn task_regions(pid: usize) -> [Region; 4] {
+    let empty = Region { base: 0, top: 0, r: false, w: false, x: false };
+    unsafe {
+        let Some(t) = TASKS.iter().flatten().find(|t| t.pid == pid) else {
+            return [empty; 4];
+        };
+        [
+            Region {
+                base: user_start(),
+                top: user_text_end(),
+                r: true,
+                w: false,
+                x: true,
+            },
+            t.data,
+            Region {
+                base: user_bss_start(),
+                top: user_bss_end(),
+                r: true,
+                w: true,
+                x: false,
+            },
+            t.mmio,
+        ]
+    }
+}
+
+/// Início da janela de usuário (`_suser_start`, símbolo do linker).
+pub fn user_start() -> usize {
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe { core::ptr::addr_of!(_suser_start) as usize }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
+    }
+}
+
+/// Fim da seção `.user.text` (código executável de tarefas).
+pub fn user_text_end() -> usize {
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe { core::ptr::addr_of!(_euser_text) as usize }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
+    }
+}
+
+/// Início da seção `.user.bss` (dados não inicializados de tarefas/servidores).
+pub fn user_bss_start() -> usize {
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe { core::ptr::addr_of!(_suser_bss) as usize }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
+    }
+}
+
+/// Fim da seção `.user.bss`.
+pub fn user_bss_end() -> usize {
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe { core::ptr::addr_of!(_euser_bss) as usize }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
+    }
+}
+
+/// Define a região MMIO de uma tarefa (ex.: janela UART para a tarefa `init`).
+/// Chamado por `rust_main` após criar a tarefa init, antes da `platform` assumir.
+pub unsafe fn set_mmio(pid: usize, region: Region) {
+    if let Some(task) = TASKS.iter_mut().flatten().find(|t| t.pid == pid) {
+        task.mmio = region;
+    }
 }
 
 /// Retorna o slot de FRAMES para um PID válido (1..=MAX_TASKS), ou None.
@@ -580,6 +704,8 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
 /// Interface do microkernel com a CPU alvo.
 /// Implementada por `arch-riscv` / `arch-arm`; o `kernel/` nunca toca registradores.
 pub mod arch {
+    use crate::Region;
+
     pub trait Arch {
         fn init();
         /// Salva o contexto da tarefa atual e restaura o da próxima.
@@ -589,6 +715,9 @@ pub mod arch {
         /// Habilita interrupções de máquina (MTIE + MPIE) uma única vez.
         fn enable_interrupts();
         fn configure_pmp();
+        /// Configura PMP para as 4 regiões de uma tarefa (8 entradas PMP:
+        /// 4 pares base-OFF + TOR). Chamado na troca de contexto (A2).
+        fn apply_regions(regions: &[Region; 4]);
         /// Transição para User Mode (RISC-V: mstatus.MPP = U, mepc = entry, mret).
         unsafe fn enter_user_mode(entry: usize, sp: usize);
         fn idle();

@@ -10,6 +10,7 @@ use core::arch::global_asm;
 
 use arch_riscv::RiscvArch;
 use kernel::arch::Arch as _;
+use kernel::Region;
 use servers_hal_peripherals::hal_peripherals_entry;
 use servers_lvgl_server::lvgl_server_entry;
 use servers_vfs_server::vfs_server_entry;
@@ -95,6 +96,21 @@ pub extern "C" fn rust_main() -> ! {
             core::hint::spin_loop();
         },
     };
+    // Concede à init a janela MMIO da UART NS16550 (QEMU virt) para uart_putc.
+    // Sem isso, o primeiro store em 0x1000_0000 gera store access fault e mata a init.
+    // SAFETY: região fixa da UART; remover quando o hal assumir a UART (Etapa C).
+    unsafe {
+        kernel::set_mmio(
+            init_pid,
+            Region {
+                base: 0x1000_0000,
+                top: 0x1000_0100,
+                r: true,
+                w: true,
+                x: false,
+            },
+        );
+    }
     let idle_pid = kernel::add_task(0, 0, idle_task as *const () as usize).expect("idle");
     unsafe { kernel::set_idle(idle_pid) };
     let _lvgl_pid = kernel::add_task(1, 0, lvgl_server_entry as *const () as usize);

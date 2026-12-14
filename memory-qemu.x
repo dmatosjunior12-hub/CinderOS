@@ -83,6 +83,7 @@ SECTIONS
         *lvgl_server*(.text .text.*);
         *hal_peripherals*(.text .text.*);
         *vfs_server*(.text .text.*);
+        _euser_text = .;
     } > RAM_QEMU
 
     .user.bss (NOLOAD) : ALIGN(16)

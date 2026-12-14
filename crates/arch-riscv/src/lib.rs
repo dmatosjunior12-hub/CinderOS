@@ -9,6 +9,7 @@
 use core::arch::{asm, global_asm};
 
 use kernel::arch::Arch;
+use kernel::Region;
 use syscall_abi::Syscall;
 
 // Monta o vetor de trap em trap.S. Sem isso `trap_entry` fica indefinido e o
@@ -116,6 +117,8 @@ pub extern "C" fn trap_handler(
             kernel::load_frame(next_pid, tf_sp);
         }
         kernel::set_current_pid(next_pid);
+        // Configura PMP para as regiões da próxima tarefa antes do mret (A2).
+        RiscvArch::apply_regions(&kernel::task_regions(next_pid));
         kernel::set_next_mepc(kernel::task_mepc(next_pid));
         // Retorna o endereço do frame na pilha do kernel; o trap.S restaura
         // os registradores de lá e faz mret para a próxima tarefa.
@@ -201,6 +204,29 @@ impl Arch for RiscvArch {
         }
     }
 
+    /// Configura PMP para as 4 regiões de uma tarefa (8 entradas PMP:
+    /// 4 pares base-OFF + TOR). Cada região `i` usa pmpaddr[2i] = base OFF e
+    /// pmpaddr[2i+1] = top TOR com permissões R/W/X. Chamado na troca de contexto (A2).
+    /// SAFETY: Programa registradores CSR de PMP (pmpaddr0..7, pmpcfg0, pmpcfg1).
+    /// Chamado apenas em M-mode durante trap_handler, antes do mret para a tarefa.
+    fn apply_regions(regions: &[Region; 4]) {
+        let (addrs, cfg0, cfg1) = encode_pmp(regions);
+        unsafe {
+            // Escreve todos os pmpaddr antes dos pmpcfg para não deixar uma
+            // configuração inconsistente (addr novo com cfg antigo) mesmo que por um instante.
+            core::arch::asm!("csrw pmpaddr0, {0}", in(reg) addrs[0]);
+            core::arch::asm!("csrw pmpaddr1, {0}", in(reg) addrs[1]);
+            core::arch::asm!("csrw pmpaddr2, {0}", in(reg) addrs[2]);
+            core::arch::asm!("csrw pmpaddr3, {0}", in(reg) addrs[3]);
+            core::arch::asm!("csrw pmpcfg0, {0}", in(reg) cfg0);
+            core::arch::asm!("csrw pmpaddr4, {0}", in(reg) addrs[4]);
+            core::arch::asm!("csrw pmpaddr5, {0}", in(reg) addrs[5]);
+            core::arch::asm!("csrw pmpaddr6, {0}", in(reg) addrs[6]);
+            core::arch::asm!("csrw pmpaddr7, {0}", in(reg) addrs[7]);
+            core::arch::asm!("csrw pmpcfg1, {0}", in(reg) cfg1);
+        }
+    }
+
     unsafe fn enter_user_mode(_entry: usize, _sp: usize) {
         // stub: mstatus.MPP = U, mepc = entry, msp = sp, mret.
     }
@@ -226,5 +252,97 @@ impl Arch for RiscvArch {
             core::arch::asm!("csrw mstatus, {0}", in(reg) mstatus | (1 << 7));
             TIMER_ENABLED = true;
         }
+    }
+}
+
+/// Codifica 4 regiões em 8 endereços PMP e 2 palavras de configuração.
+/// Puro: sem acesso a CSR, testável no host.
+/// Retorna (pmpaddr0..7, pmpcfg0, pmpcfg1).
+/// Codificação RISC-V pmpcfg byte: R=bit0, W=bit1, X=bit2, A=bits3-4 (TOR = 1<<3).
+/// Cada região `i` ocupa a entrada par (OFF, base) e ímpar (TOR, top+perms).
+fn encode_pmp(regions: &[Region; 4]) -> ([usize; 8], usize, usize) {
+    let mut addrs: [usize; 8] = [0; 8];
+    let mut cfg0: usize = 0;
+    let mut cfg1: usize = 0;
+
+    for (i, region) in regions.iter().enumerate() {
+        addrs[2 * i] = region.base >> 2;
+        addrs[2 * i + 1] = region.top >> 2;
+        if region.top > region.base {
+            let p: usize = (region.r as usize)
+                | (region.w as usize) << 1
+                | (region.x as usize) << 2
+                | (1 << 3); // TOR
+            let byte = 2 * i + 1; // entrada TOR da região i
+            if byte < 4 {
+                cfg0 |= p << (8 * byte);
+            } else {
+                cfg1 |= p << (8 * (byte - 4));
+            }
+        }
+        // Entradas pares (OFF) ficam com cfg = 0x00; não protegem nada sozinhas,
+        // apenas servem de base (lower bound) para a entrada TOR ímpar vizinha.
+    }
+
+    (addrs, cfg0, cfg1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_rw_regiao_1_cfg0_byte3() {
+        let mut regions = [Region { base: 0, top: 0, r: false, w: false, x: false }; 4];
+        regions[1] = Region {
+            base: 0x1000,
+            top: 0x2000,
+            r: true,
+            w: true,
+            x: false,
+        };
+        let (_addrs, cfg0, _cfg1) = encode_pmp(&regions);
+        // Região 1 → entrada TOR 3 → cfg0 byte 3 (bits 24-31)
+        // RW = R(1) | W(2) | X(0) | TOR(8) = 0x0B
+        assert_eq!((cfg0 >> 24) & 0xFF, 0x0B);
+    }
+
+    #[test]
+    fn encode_rx_regiao_2_cfg1_byte1() {
+        let mut regions = [Region { base: 0, top: 0, r: false, w: false, x: false }; 4];
+        regions[2] = Region {
+            base: 0x1000,
+            top: 0x2000,
+            r: true,
+            w: false,
+            x: true,
+        };
+        let (_addrs, _cfg0, cfg1) = encode_pmp(&regions);
+        // Região 2 → entrada TOR 5 → cfg1 byte 1 (bits 8-15)
+        // RX = R(1) | W(0) | X(4) | TOR(8) = 0x0D
+        assert_eq!((cfg1 >> 8) & 0xFF, 0x0D);
+    }
+
+    #[test]
+    fn encode_vazia_nao_gera_permissao() {
+        let regions = [Region { base: 0, top: 0, r: false, w: false, x: false }; 4];
+        let (_addrs, cfg0, cfg1) = encode_pmp(&regions);
+        assert_eq!(cfg0, 0);
+        assert_eq!(cfg1, 0);
+    }
+
+    #[test]
+    fn encode_enderecos_deslocados_por_2() {
+        let regions = [Region {
+            base: 0x1000,
+            top: 0x2000,
+            r: true,
+            w: true,
+            x: true,
+        }; 4];
+        let (addrs, _, _) = encode_pmp(&regions);
+        // base >> 2 = 0x400, top >> 2 = 0x800
+        assert_eq!(addrs[0], 0x1000 >> 2);
+        assert_eq!(addrs[1], 0x2000 >> 2);
     }
 }

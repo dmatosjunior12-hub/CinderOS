@@ -1,6 +1,7 @@
 #![no_std]
 
 use kernel::arch::Arch;
+use kernel::Region;
 
 /// Placeholder da Fase N (conforme PROMPT_MICROKERNEL_RUST_LVGL.md).
 /// Esta crate será preenchida quando a respectiva fase for implementada.
@@ -12,6 +13,7 @@ impl Arch for ArmArch {
     fn set_timer(_ticks: u64) {}
     fn enable_interrupts() {}
     fn configure_pmp() {}
+    fn apply_regions(_regions: &[Region; 4]) {}
     unsafe fn enter_user_mode(_entry: usize, _sp: usize) {}
     fn idle() {}
 }
