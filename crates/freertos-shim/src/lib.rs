@@ -28,6 +28,7 @@ pub type TaskFunction_t = extern "C" fn(*mut c_void);
 const IPC_PAYLOAD: usize = 64;
 
 /// Tamanho do item por descritor de fila (índice = ID − 1). Máx. 16 filas.
+#[link_section = ".user.bss"]
 static mut QUEUE_ITEM_SIZE: [usize; 16] = [0; 16];
 
 /// Invoca uma syscall via `ecall`. `a7` = número, `a0..a2` = argumentos;
@@ -51,6 +52,7 @@ unsafe fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
 /// Cria uma tarefa. Mapeia para `SYS_SPAWN` (`a0` = pv_parameters, `a1` = prioridade).
 /// O endereço de entrada da tarefa (`px_task_code`) é de responsabilidade do
 /// arch ao montar o frame inicial (User Mode ainda é stub em `arch-riscv`).
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn xTaskCreate(
     px_task_code: TaskFunction_t,
@@ -83,18 +85,21 @@ pub extern "C" fn xTaskCreate(
 }
 
 /// Apaga uma tarefa. NULL (0) = tarefa atual.
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn vTaskDelete(x_task_to_delete: TaskHandle_t) {
     unsafe { syscall(Syscall::Delete, x_task_to_delete as usize, 0, 0) };
 }
 
 /// Atraso de ticks. Mapeia para `SYS_SLEEP` (`a0` = ticks).
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn vTaskDelay(x_ticks_to_delay: TickType_t) {
     unsafe { syscall(Syscall::Sleep, x_ticks_to_delay as usize, 0, 0) };
 }
 
 /// Contador de ticks do sistema.
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn xTaskGetTickCount() -> TickType_t {
     unsafe { syscall(Syscall::GetTickCount, 0, 0, 0) as TickType_t }
@@ -112,6 +117,7 @@ fn queue_dummy() -> ! {
 /// Cria uma fila. Cada fila é uma tarefa dummy (só `spin_loop`) que serve de caixa
 /// de entrada via IPC. O handle da fila é o PID da tarefa dummy — sem tabela
 /// nova no kernel. Máx. 3 filas (8 tarefas totais − init − idle − 3 servidores).
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn xQueueGenericCreate(
     _ux_queue_length: UBaseType_t,
@@ -130,6 +136,7 @@ pub extern "C" fn xQueueGenericCreate(
 
 /// Envia um item para uma fila. Mapeia para `SYS_IPC_SEND`: o descritor da
 /// fila é interpretado como destino (PID da tarefa/servidor de fila).
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn xQueueGenericSend(
     x_queue: QueueHandle_t,
@@ -187,6 +194,7 @@ pub extern "C" fn xQueueGenericSend(
 }
 
 /// Recebe um item de uma fila. Mapeia para `SYS_IPC_RECV` da origem `x_queue`.
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn xQueueReceive(
     x_queue: QueueHandle_t,
@@ -242,6 +250,7 @@ pub extern "C" fn xQueueReceive(
 }
 
 /// Toma um semáforo. Mapeia para `SYS_IPC_RECV` (fila binária) do descritor.
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn xSemaphoreTake(
     x_semaphore: SemaphoreHandle_t,
@@ -280,6 +289,7 @@ pub extern "C" fn xSemaphoreTake(
 }
 
 /// Libera um semáforo. Mapeia para `SYS_IPC_SEND` no descritor.
+#[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn xSemaphoreGive(x_semaphore: SemaphoreHandle_t) -> BaseType_t {
     if x_semaphore.is_null() {
