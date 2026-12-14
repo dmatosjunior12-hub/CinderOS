@@ -85,6 +85,7 @@ pub extern "C" fn rust_main() -> ! {
     }
 
     RiscvArch::init();
+    print_banner(); // diagnóstico: banner em M-mode (funciona mesmo se U-mode falhar)
 
     // Cria a tarefa init e inicia o escalonador (item 5).
     // NÃO definir current_pid antes do primeiro context_switch: o trap_handler

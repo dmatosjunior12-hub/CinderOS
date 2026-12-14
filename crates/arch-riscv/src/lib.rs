@@ -88,7 +88,11 @@ pub extern "C" fn trap_handler(
             // retorno da syscall para ser restaurado por LOAD_GPREGS ao usuário.
             core::ptr::write_unaligned((tf_sp as *mut usize).add(8), ret);
         } else {
-            // Exceção não-ecall: tarefa com fault é removida, scheduler pega próxima.
+            dbg_putc(b'F');
+            dbg_hex(mcause);
+            dbg_putc(b' ');
+            dbg_hex(_mepc);
+            dbg_putc(b'\n');
             kernel::kill_current();
         }
 
@@ -130,6 +134,21 @@ pub extern "C" fn trap_handler(
         // Retorna o endereço do frame na pilha do kernel; o trap.S restaura
         // os registradores de lá e faz mret para a próxima tarefa.
         tf_sp
+    }
+}
+
+/// Diagnóstico: byte direto na UART do QEMU (M-mode; PMP não afeta).
+fn dbg_putc(b: u8) {
+    unsafe {
+        while core::ptr::read_volatile(0x1000_0005 as *const u8) & 0x20 == 0 {}
+        core::ptr::write_volatile(0x1000_0000 as *mut u8, b);
+    }
+}
+
+fn dbg_hex(v: usize) {
+    for i in (0..8).rev() {
+        let d = ((v >> (i * 4)) & 0xF) as u8;
+        dbg_putc(if d < 10 { b'0' + d } else { b'a' + d - 10 });
     }
 }
 
