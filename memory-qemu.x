@@ -66,16 +66,8 @@ SECTIONS
     . = ALIGN(4096);
     _suser_start = .;
 
-    /* Código de tarefas em modo Usuário */
-    .user.rodata : ALIGN(16)
-    {
-        *(.user.rodata .user.rodata.*);
-        *compiler_builtins*(.rodata .rodata.*);
-        *servers_lvgl_server*(.rodata .rodata.*);
-        *servers_hal_peripherals*(.rodata .rodata.*);
-        *servers_vfs_server*(.rodata .rodata.*);
-    } > RAM_QEMU
-
+    /* Código de tarefas em modo Usuário — vem primeiro para garantir
+       _euser_text > _suser_start (região PMP válida). */
     .user.text : ALIGN(16)
     {
         *compiler_builtins*(.text .text.*);
@@ -84,6 +76,16 @@ SECTIONS
         *servers_hal_peripherals*(.text .text.*);
         *servers_vfs_server*(.text .text.*);
         _euser_text = .;
+    } > RAM_QEMU
+
+    /* Dados apenas-leitura de tarefas em modo Usuário */
+    .user.rodata : ALIGN(16)
+    {
+        *(.user.rodata .user.rodata.*);
+        *compiler_builtins*(.rodata .rodata.*);
+        *servers_lvgl_server*(.rodata .rodata.*);
+        *servers_hal_peripherals*(.rodata .rodata.*);
+        *servers_vfs_server*(.rodata .rodata.*);
     } > RAM_QEMU
 
     .user.bss (NOLOAD) : ALIGN(16)
