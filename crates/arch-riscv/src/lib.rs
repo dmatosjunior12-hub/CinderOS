@@ -30,12 +30,15 @@ extern "C" {
     static _kernel_stack_top: usize;
     /// Início da janela de usuário (depois da pilha do kernel), alinhado a 4K.
     static _suser_start: u8;
+    static _euser_text: u8;
     /// Fim da RAM do kernel, definido pelo linker script.
     static _kernel_ram_end: u8;
 }
 
 /// Timer já habilitado (set depois da primeira tarefa).
 static mut TIMER_ENABLED: bool = false;
+static mut DIAG_COUNT: usize = 0;
+const DIAG_MAX: usize = 32;
 
 /// Handler de trap chamado por `trap.S`.
 /// Recebe mcause, mepc, ponteiro do trap frame e os argumentos de syscall salvos.
@@ -88,11 +91,25 @@ pub extern "C" fn trap_handler(
             // retorno da syscall para ser restaurado por LOAD_GPREGS ao usuário.
             core::ptr::write_unaligned((tf_sp as *mut usize).add(8), ret);
         } else {
-            dbg_putc(b'F');
-            dbg_hex(mcause);
-            dbg_putc(b' ');
-            dbg_hex(_mepc);
-            dbg_putc(b'\n');
+            if DIAG_COUNT >= DIAG_MAX {
+                dbg_putc(b'X');
+                dbg_putc(b'\n');
+            } else {
+                DIAG_COUNT += 1;
+                let mstatus_val: usize;
+                core::arch::asm!("csrr {0}, mstatus", out(reg) mstatus_val);
+                let mpp = (mstatus_val >> 11) & 3;
+                let inside = core::ptr::addr_of!(_suser_start) as usize <= _mepc
+                    && _mepc < core::ptr::addr_of!(_euser_text) as usize;
+                dbg_putc(b'F');
+                dbg_hex(mcause);
+                dbg_putc(b' ');
+                dbg_hex(_mepc);
+                dbg_putc(b' ');
+                dbg_putc(if inside { b'I' } else { b'O' });
+                dbg_putc(if mpp == 1 { b'U' } else { b'M' });
+                dbg_putc(b'\n');
+            }
             kernel::kill_current();
         }
 
@@ -140,8 +157,13 @@ pub extern "C" fn trap_handler(
 /// Diagnóstico: byte direto na UART do QEMU (M-mode; PMP não afeta).
 fn dbg_putc(b: u8) {
     unsafe {
-        while core::ptr::read_volatile(0x1000_0005 as *const u8) & 0x20 == 0 {}
-        core::ptr::write_volatile(0x1000_0000 as *mut u8, b);
+        // Poll com limite: nunca congela dentro do trap.
+        for _ in 0..2000 {
+            if core::ptr::read_volatile(0x1000_0005 as *const u8) & 0x20 != 0 {
+                core::ptr::write_volatile(0x1000_0000 as *mut u8, b);
+                return;
+            }
+        }
     }
 }
 
