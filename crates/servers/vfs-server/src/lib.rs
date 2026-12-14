@@ -115,32 +115,36 @@ fn add_file(name: &[u8], content: &[u8]) {
             return;
         }
         let idx = FILE_COUNT;
-        let entry = &mut FILES[idx];
+        let entry = &mut *(FILES.as_mut_ptr().add(idx));
         entry.size = content.len().min(MAX_FILE_SIZE);
         entry.is_dir = false;
         // Copia nome.
         let n = name.len().min(31);
         for i in 0..n {
-            entry.name[i] = name[i];
+            *entry.name.as_mut_ptr().add(i) = *name.as_ptr().add(i);
         }
-        entry.name[n] = 0; // terminador nulo
-                           // Copia conteúdo.
+        *entry.name.as_mut_ptr().add(n) = 0; // terminador nulo
+        // Copia conteúdo.
         for i in 0..entry.size {
-            entry.data[i] = content[i];
+            *entry.data.as_mut_ptr().add(i) = *content.as_ptr().add(i);
         }
         FILE_COUNT += 1;
     }
 }
 
 /// Encontra um arquivo pelo nome. Retorna o índice ou USIZE_MAX se não encontrado.
+#[allow(dead_code)] // usado futuramente quando Open/Stat receberem a string no payload
 fn find_file(name: &[u8]) -> usize {
     unsafe {
         for i in 0..FILE_COUNT {
-            let entry = &FILES[i];
+            let entry = &*(FILES.as_ptr().add(i));
             // Compara nome até o terminador nulo ou 32 bytes.
             let mut match_len = 0;
-            while match_len < 32 && entry.name[match_len] != 0 && match_len < name.len() {
-                if entry.name[match_len] != name[match_len] {
+            while match_len < 32
+                && *entry.name.as_ptr().add(match_len) != 0
+                && match_len < name.len()
+            {
+                if *entry.name.as_ptr().add(match_len) != *name.as_ptr().add(match_len) {
                     break;
                 }
                 match_len += 1;
@@ -148,7 +152,7 @@ fn find_file(name: &[u8]) -> usize {
             // Deve corresponder exatamente (nome completo + terminador nulo).
             if match_len == name.len()
                 && match_len < 32
-                && entry.name[match_len] == 0
+                && *entry.name.as_ptr().add(match_len) == 0
             {
                 return i;
             }
@@ -161,7 +165,7 @@ fn find_file(name: &[u8]) -> usize {
 fn alloc_fd() -> usize {
     unsafe {
         for i in 0..MAX_OPEN_FILES {
-            if OPEN_FILES[i].file_index == usize::MAX {
+            if (&*(OPEN_FILES.as_ptr().add(i))).file_index == usize::MAX {
                 return i;
             }
         }
@@ -173,9 +177,10 @@ fn alloc_fd() -> usize {
 fn free_fd(fd: usize) {
     if fd < MAX_OPEN_FILES {
         unsafe {
-            OPEN_FILES[fd].file_index = usize::MAX;
-            OPEN_FILES[fd].offset = 0;
-            OPEN_FILES[fd].owner = 0;
+            let of = &mut *(OPEN_FILES.as_mut_ptr().add(fd));
+            of.file_index = usize::MAX;
+            of.offset = 0;
+            of.owner = 0;
         }
     }
 }
@@ -212,9 +217,10 @@ fn vfs_open(_path_ptr: usize, _flags: u32, owner: usize) -> KernelResult<usize> 
         return Err(KernelError::NoMem);
     }
     unsafe {
-        OPEN_FILES[fd].file_index = file_idx;
-        OPEN_FILES[fd].offset = 0;
-        OPEN_FILES[fd].owner = owner;
+        let of = &mut *(OPEN_FILES.as_mut_ptr().add(fd));
+        of.file_index = file_idx;
+        of.offset = 0;
+        of.owner = owner;
     }
     Ok(fd)
 }
@@ -234,18 +240,18 @@ fn vfs_read(fd: usize, buf: &mut [u8], owner: usize) -> KernelResult<usize> {
         return Err(KernelError::InvalidTask);
     }
     unsafe {
-        let of = &OPEN_FILES[fd];
+        let of = &*(OPEN_FILES.as_ptr().add(fd));
         if of.file_index == usize::MAX || of.owner != owner {
             return Err(KernelError::InvalidTask);
         }
-        let entry = &FILES[of.file_index];
+        let entry = &*(FILES.as_ptr().add(of.file_index));
         let remaining = entry.size.saturating_sub(of.offset);
         let copy_len = buf.len().min(remaining);
         for i in 0..copy_len {
-            buf[i] = entry.data[of.offset + i];
+            *buf.as_mut_ptr().add(i) = *entry.data.as_ptr().add(of.offset + i);
         }
         // Atualiza offset (precisamos de mutable access, então usamos um bloco separado).
-        let of_mut = &mut OPEN_FILES[fd];
+        let of_mut = &mut *(OPEN_FILES.as_mut_ptr().add(fd));
         of_mut.offset += copy_len;
         Ok(copy_len)
     }
@@ -257,20 +263,20 @@ fn vfs_write(fd: usize, buf: &[u8], owner: usize) -> KernelResult<usize> {
         return Err(KernelError::InvalidTask);
     }
     unsafe {
-        let of = &OPEN_FILES[fd];
+        let of = &*(OPEN_FILES.as_ptr().add(fd));
         if of.file_index == usize::MAX || of.owner != owner {
             return Err(KernelError::InvalidTask);
         }
-        let entry = &mut FILES[of.file_index];
+        let entry = &mut *(FILES.as_mut_ptr().add(of.file_index));
         let available = MAX_FILE_SIZE.saturating_sub(of.offset);
         let copy_len = buf.len().min(available);
         for i in 0..copy_len {
-            entry.data[of.offset + i] = buf[i];
+            *entry.data.as_mut_ptr().add(of.offset + i) = *buf.as_ptr().add(i);
         }
         if of.offset + copy_len > entry.size {
             entry.size = of.offset + copy_len;
         }
-        let of_mut = &mut OPEN_FILES[fd];
+        let of_mut = &mut *(OPEN_FILES.as_mut_ptr().add(fd));
         of_mut.offset += copy_len;
         Ok(copy_len)
     }
@@ -282,7 +288,7 @@ fn vfs_stat(idx: usize) -> KernelResult<VfsStat> {
         return Err(KernelError::InvalidTask);
     }
     unsafe {
-        let entry = &FILES[idx];
+        let entry = &*(FILES.as_ptr().add(idx));
         Ok(VfsStat {
             size: entry.size,
             is_dir: entry.is_dir as u8,
@@ -304,7 +310,8 @@ fn vfs_close(fd: usize, owner: usize) -> KernelResult<()> {
         return Err(KernelError::InvalidTask);
     }
     unsafe {
-        if OPEN_FILES[fd].file_index == usize::MAX || OPEN_FILES[fd].owner != owner {
+        let of = &*(OPEN_FILES.as_ptr().add(fd));
+        if of.file_index == usize::MAX || of.owner != owner {
             return Err(KernelError::InvalidTask);
         }
         free_fd(fd);
@@ -458,7 +465,13 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
     }
     if data_len > 0 {
         let off = core::mem::size_of::<VfsResp>();
-        resp_msg.payload[off..off + data_len].copy_from_slice(&data[..data_len]);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                data.as_ptr(),
+                resp_msg.payload.as_mut_ptr().add(off),
+                data_len,
+            );
+        }
     }
     Ok(resp_msg)
 }
