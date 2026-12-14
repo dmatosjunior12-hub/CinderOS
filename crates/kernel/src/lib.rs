@@ -75,7 +75,7 @@ pub extern "C" fn task_exit() -> ! {
         core::arch::asm!(
             "ecall",
             in("a7") Syscall::Delete as usize,
-            in("a0") current_pid(),
+            in("a0") 0usize,
             options(nostack),
         );
     }
