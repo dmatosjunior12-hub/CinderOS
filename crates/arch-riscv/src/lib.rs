@@ -120,6 +120,13 @@ pub extern "C" fn trap_handler(
         // Configura PMP para as regiões da próxima tarefa antes do mret (A2).
         RiscvArch::apply_regions(&kernel::task_regions(next_pid));
         kernel::set_next_mepc(kernel::task_mepc(next_pid));
+        // mscratch = topo da pilha do kernel para que a próxima entrada de trap
+        // (`csrrw sp, mscratch, sp` em trap.S) rode sempre na pilha dedicada do kernel.
+        // trap.S restaura sp = sp do usuário da próxima tarefa (slot 30 do frame)
+        // sem tocar em nenhum GPR restaurado, então não corrompe `t0` (bug P0).
+        core::arch::asm!("csrw mscratch, {0}",
+            in(reg) core::ptr::addr_of!(_kernel_stack_top) as usize);
+
         // Retorna o endereço do frame na pilha do kernel; o trap.S restaura
         // os registradores de lá e faz mret para a próxima tarefa.
         tf_sp

@@ -114,9 +114,8 @@ trap_entry:
     lw t0, 0(t0)
     csrw mepc, t0
     LOAD_GPREGS            # carrega 30 GPRs do frame da próxima tarefa
-    lw   t0, 30 * 4(sp)    # t0 = sp do usuário da próxima tarefa (slot 30)
-    addi sp, sp, 32 * 4    # desaloca o frame: sp volta ao topo da pilha do kernel
-    csrw  mscratch, sp     # mscratch = sp do kernel (para a próxima entrada de trap)
-    mv    sp, t0           # sp = sp do usuário da próxima tarefa
+    lw   sp, 30 * 4(sp)    # sp = sp do usuário da próxima tarefa (slot 30 do frame);
+                           # sp não está entre os 30 GPRs salvos, então isso não
+                           # corrompe nenhum registrador restaurado (evita o bug do t0).
     mret
 .size trap_entry, . - trap_entry
