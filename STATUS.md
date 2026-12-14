@@ -1,6 +1,6 @@
 # STATUS — CinderOS (rust-microkernel-os)
 
-Estado do repositório em 2026-12-13. Alvo primário: `riscv32imac-unknown-none-elf` (ESP32-C3/C6 / QEMU virt).
+Estado do repositório em 2026-12-14. Alvo primário: `riscv32imac-unknown-none-elf` (ESP32-C3/C6 / QEMU virt).
 Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `cargo check` passa.
 **QEMU não está instalado neste ambiente** — boot real em QEMU/placa não é verificável aqui; validação é por `cargo check`.
 
@@ -31,6 +31,23 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 - **Pendentes críticos (Fase 2):**
   - Segurança: `IpcSend` carimba `msg.src` com `current_pid` (item 10 corrigido), mas ainda falta validação PMP de endereços de usuário.
 - `configure_pmp` implementado (janela UART-only, CLINT negado). `enter_user_mode` continua stub e não é chamado: o `mret` volta em U via `MPP` no `trap_handler`.
+
+## Correções recentes — Diag + PMP (sessões 2026-12-14)
+
+- **Diag (commit d7cca69):**
+  - Flag U/M corrigida: `mpp == 1` → `mpp == 0` (RISC-V MPP encoding: U=00, M=11).
+  - Timer habilitado no boot: `RiscvArch::enable_interrupts()` chamado após `set_timer` em `main.rs` (antes só era chamado no handler `Spawn`).
+  - CI `boot.log` expandido de `head -c 300` para `head -c 2000`.
+  - CI: passo "dono dos PCs de fault (diag)" adicionado — imprime símbolos `_suser_start`, `_euser_text`, entries de tarefa e `FAULTPCS` extraídos do `boot.log`.
+- **Linker tentativa 1 (commit 6056ea1):**
+  - `.user.text` movido antes de `.user.rodata` em `memory-qemu.x`. **Não resolveu**: `_euser_text` continuou abaixo de `_suser_start`.
+- **Linker correção definitiva (commit efbd7b5):**
+  - `.user.text` movido **antes** de `_suser_start = .;` em `memory-qemu.x`.
+  - Símbolo `_suser_text = .;` adicionado no início de `.user.text`.
+  - `_suser_start = .;` movido **depois** de `.user.text` (agora marca início dos dados de usuário, não do código).
+  - `user_start()` (kernel) e o diagnóstico `inside` (arch-riscv) usam `_suser_text` em vez de `_suser_start`.
+  - Região PMP de código agora é `[_suser_text, _euser_text)`, garantidamente válida (não vazia, não invertida).
+  - Build passa com `cargo build --release` para `riscv32imac-unknown-none-elf`.
 
 ## Fase 3 — Camada FreeRTOS + Shell — IMPLEMENTADA (compilável; runtime depende de hardware)
 - `freertos-shim`: 9 símbolos `#[no_mangle] extern "C"` traduzindo para syscalls via `ecall`. `xTaskCreate` → `SYS_SPAWN`, `vTaskDelay` → `SYS_SLEEP` funcionais; filas/semáforos mapeados para `SYS_IPC_SEND`/`SYS_IPC_RECV`.
