@@ -107,7 +107,9 @@ pub extern "C" fn trap_handler(
                 dbg_hex(_mepc);
                 dbg_putc(b' ');
                 dbg_putc(if inside { b'I' } else { b'O' });
-                dbg_putc(if mpp == 1 { b'U' } else { b'M' });
+                // RISC-V mstatus.MPP: U=00, S=01, M=11. O trap grava o modo
+                // de origem; uma falha de U-mode tem MPP=0 (não 1).
+                dbg_putc(if mpp == 0 { b'U' } else { b'M' });
                 dbg_putc(b'\n');
             }
             kernel::kill_current();

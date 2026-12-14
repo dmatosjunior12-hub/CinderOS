@@ -57,7 +57,7 @@ jobs:
               -kernel "$ELF" 2> qemu.err
           rc=$?
           ERR=$(tr '\n' '|' < qemu.err 2>/dev/null | head -c 300)
-          OUT=$(tr -d '\r' < boot.log 2>/dev/null | tr '\n' '|' | head -c 300)
+          OUT=$(tr -d '\r' < boot.log 2>/dev/null | tr '\n' '|' | head -c 2000)
           diag="QEMU=[$QEMU] VER=[$VER] EH=[$EH] rc=$rc err=[$ERR] boot=[$OUT]"
           echo "$diag"
           echo "::error::${diag//%/%%}"
@@ -66,6 +66,14 @@ jobs:
             || { echo "::error::FAIL banner ausente rc=$rc"; exit 1; }
           tr -d '\r' < boot.log 2>/dev/null | grep -qE '^[0-9]+$' \
             || { echo "::error::FAIL contador ausente rc=$rc"; exit 1; }
+
+      - name: dono dos PCs de fault (diag)
+        if: always()
+        run: |
+          NM=$(find "$(rustc --print sysroot)" -name llvm-nm | head -1)
+          ELF=target/riscv32imac-unknown-none-elf/release/arch-riscv
+          echo "::error::SYM _suser_start=$($NM -n "$ELF" | grep _suser_start | awk '{print $1}') _euser_text=$($NM -n "$ELF" | grep _euser_text | awk '{print $1}') init_task=$($NM -n "$ELF" | grep init_task | awk '{print $1}') idle_task=$($NM -n "$ELF" | grep idle_task | awk '{print $1}') lvgl_server_entry=$($NM -n "$ELF" | grep lvgl_server_entry | awk '{print $1}') vfs_server_entry=$($NM -n "$ELF" | grep vfs_server_entry | awk '{print $1}') hal_peripherals_entry=$($NM -n "$ELF" | grep hal_peripherals_entry | awk '{print $1}') task_exit=$($NM -n "$ELF" | grep task_exit | awk '{print $1}')"
+          echo "::error::FAULTPCS=$(tr -d '\r' < boot.log 2>/dev/null | grep -oE 'F[0-9a-f]+ [0-9a-f]+ [IO][UM]' | tr '\n' '|')"
 
       - name: testes de host (kernel)
         if: always()

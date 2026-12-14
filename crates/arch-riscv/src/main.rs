@@ -120,6 +120,9 @@ pub extern "C" fn rust_main() -> ! {
 
     // Arma o timer. MPIE será setado no trap_handler antes de cada mret.
     RiscvArch::set_timer(kernel::TICK_MS);
+    // Habilita MTIE + MPIE antes do primeiro mret para que o timer dispare
+    // e a preempção funcione mesmo sem nenhuma Spawn syscall.
+    RiscvArch::enable_interrupts();
 
     // Inicia a primeira tarefa via context_switch (dispara ecall → trap_handler).
     let dummy_sp: usize = 0;
