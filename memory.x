@@ -59,14 +59,14 @@ SECTIONS
     {
         KEEP(*(.init));
         KEEP(*(.trap));
-        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .kernel.text .kernel.text.*);
-        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .text .text.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins* *core* *alloc*) .kernel.text .kernel.text.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins* *core* *alloc*) .text .text.*);
     } > FLASH_KERNEL
 
     .kernel.rodata : ALIGN(4)
     {
-        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .kernel.rodata .kernel.rodata.*);
-        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .rodata .rodata.* .srodata .srodata.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins* *core* *alloc*) .kernel.rodata .kernel.rodata.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins* *core* *alloc*) .rodata .rodata.* .srodata .srodata.*);
     } > FLASH_KERNEL
 
     /* Dados inicializados do Microkernel */
@@ -74,8 +74,8 @@ SECTIONS
     {
         __global_pointer$ = . + 0x800;
         _skernel_data = .;
-        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .kernel.data .kernel.data.*);
-        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .data .data.* .sdata .sdata.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins* *core* *alloc*) .kernel.data .kernel.data.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins* *core* *alloc*) .data .data.* .sdata .sdata.*);
         _ekernel_data = .;
     } > RAM_KERNEL AT > FLASH_KERNEL
 
@@ -85,8 +85,8 @@ SECTIONS
     .kernel.bss (NOLOAD) : ALIGN(4)
     {
         _skernel_bss = .;
-        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .kernel.bss .kernel.bss.*);
-        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins*) .bss .bss.* .sbss .sbss.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins* *core* *alloc*) .kernel.bss .kernel.bss.*);
+        *(EXCLUDE_FILE(*servers_lvgl_server* *servers_vfs_server* *servers_hal_peripherals* *compiler_builtins* *core* *alloc*) .bss .bss.* .sbss .sbss.*);
         *(COMMON);
         _ekernel_bss = .;
     } > RAM_KERNEL
@@ -110,6 +110,8 @@ SECTIONS
     {
         _suser_text = .;
         *compiler_builtins*(.text .text.*);
+        *core*(.text .text.*);
+        *alloc*(.text .text.*);
         *(.user.text .user.text.*);
         *servers_lvgl_server*(.text .text.*);
         *servers_hal_peripherals*(.text .text.*);
@@ -122,6 +124,8 @@ SECTIONS
     {
         *(.user.rodata .user.rodata.*);
         *compiler_builtins*(.rodata .rodata.*);
+        *core*(.rodata .rodata.*);
+        *alloc*(.rodata .rodata.*);
         *servers_lvgl_server*(.rodata .rodata.*);
         *servers_hal_peripherals*(.rodata .rodata.*);
         *servers_vfs_server*(.rodata .rodata.*);
@@ -142,6 +146,8 @@ SECTIONS
         _suser_bss = .;
         *(.user.bss .user.bss.*);
         *compiler_builtins*(.bss .bss.* .sbss .sbss.*);
+        *core*(.bss .bss.* .sbss .sbss.*);
+        *alloc*(.bss .bss.* .sbss .sbss.*);
         *servers_lvgl_server*(.bss .bss.* .sbss .sbss.*);
         *servers_hal_peripherals*(.bss .bss.* .sbss .sbss.*);
         *servers_vfs_server*(.bss .bss.* .sbss .sbss.*);
