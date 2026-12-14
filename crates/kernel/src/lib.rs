@@ -194,6 +194,24 @@ fn valid_range(ptr: usize, len: usize) -> bool {
     }
 }
 
+/// Valida que um ponteiro de usuário aponta para uma região dentro dos dados
+/// próprios da tarefa atual (`t.data`, normalmente sua stack). Impede que uma
+/// tarefa leia/escreva na pilha de outra tarefa via IPC.
+fn valid_own(ptr: usize, len: usize) -> bool {
+    if ptr == 0 || ptr % 4 != 0 {
+        return false;
+    }
+    let Some(end) = ptr.checked_add(len) else {
+        return false;
+    };
+    unsafe {
+        let me = CURRENT_PID;
+        TASKS.iter().flatten().find(|t| t.pid == me).map_or(false, |t| {
+            ptr >= t.data.base && end <= t.data.top
+        })
+    }
+}
+
 /// Define os valores padrão de `gp`/`tp` copiados do contexto de boot.
 /// Chamado por `arch-riscv::RiscvArch::init()` (o kernel nunca lê registradores diretamente).
 pub unsafe fn set_task_defaults(gp: usize, tp: usize) {
@@ -212,6 +230,9 @@ pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
         // Recicla PID pelo índice do slot: mantém PID ≤ MAX_TASKS e
         // QUEUE_ITEM_SIZE[pid-1] sempre válido (shim FreeRTOS).
         let pid = slot + 1;
+        // Zera o frame do slot para não vazar registradores (a1..a7, s0..s11, t0..t6)
+        // de uma tarefa anterior quando o slot é reutilizado (PID reciclado).
+        FRAMES[slot] = TrapFrame { regs: [0; 31] };
         // Pilha de usuário da tarefa: sp começa abaixo do frame inicial de trap.
         let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(1024) as usize;
         let user_sp = stack_top - 32 * 4;
@@ -654,7 +675,7 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             }
         }
         Syscall::IpcSend => {
-            if !valid_range(a1, core::mem::size_of::<IpcMessage>()) {
+            if !valid_own(a1, core::mem::size_of::<IpcMessage>()) {
                 return KernelError::Denied as usize;
             }
             let dst = a0;
@@ -665,7 +686,7 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             }
         }
         Syscall::IpcRecv => {
-            if !valid_range(a1, core::mem::size_of::<IpcMessage>()) {
+            if !valid_own(a1, core::mem::size_of::<IpcMessage>()) {
                 return KernelError::Denied as usize;
             }
             // Só lê da própria caixa (src==0), de quem me criou (filha) ou de si mesmo.
