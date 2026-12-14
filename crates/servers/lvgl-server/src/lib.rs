@@ -112,8 +112,7 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
     let rd = |off: usize| unsafe {
         core::ptr::read_unaligned(msg.payload.as_ptr().add(off) as *const usize)
     };
-    let (op, arg0, arg1, _arg2) = (msg.payload[0], rd(sz), rd(2 * sz), rd(3 * sz));
-    let _ = arg0;
+    let (op, _arg0, arg1, _arg2) = (msg.payload[0], rd(sz), rd(2 * sz), rd(3 * sz));
 
     let resp = match op {
         1 /*DispFlush*/ => {
@@ -181,8 +180,15 @@ pub fn handle_ipc(msg: &IpcMessage) -> KernelResult<IpcMessage> {
 }
 
 /// Callback de flush do display LVGL.
+///
 /// Copia os pixels do buffer do LVGL para o framebuffer estático.
-pub fn lvgl_disp_flush_cb(buf: *const u8, len: usize) -> KernelResult<()> {
+///
+/// # Safety
+///
+/// `buf` deve apontar para uma região de memória válida de pelo menos `len`
+/// bytes, acessível pelo chamador (LVGL core). Esta funcao nao valida o
+/// ponteiro além de checar null/zero; usar um ponteiro invalido eh UB.
+pub unsafe fn lvgl_disp_flush_cb(buf: *const u8, len: usize) -> KernelResult<()> {
     if buf.is_null() || len == 0 {
         return Err(KernelError::Denied);
     }
