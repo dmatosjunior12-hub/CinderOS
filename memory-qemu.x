@@ -63,13 +63,11 @@ SECTIONS
         _kernel_stack_top = .;
     } > RAM_QEMU
 
-    . = ALIGN(4096);
-    _suser_start = .;
-
-    /* Código de tarefas em modo Usuário — vem primeiro para garantir
-       _euser_text > _suser_start (região PMP válida). */
+    /* Código de tarefas em modo Usuário — vem antes de _suser_start para
+       garantir _suser_text < _euser_text (região PMP válida). */
     .user.text : ALIGN(16)
     {
+        _suser_text = .;
         *compiler_builtins*(.text .text.*);
         *(.user.text .user.text.*);
         *servers_lvgl_server*(.text .text.*);
@@ -77,6 +75,9 @@ SECTIONS
         *servers_vfs_server*(.text .text.*);
         _euser_text = .;
     } > RAM_QEMU
+
+. = ALIGN(4096);
+_suser_start = .;
 
     /* Dados apenas-leitura de tarefas em modo Usuário */
     .user.rodata : ALIGN(16)

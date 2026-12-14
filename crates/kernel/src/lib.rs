@@ -164,6 +164,8 @@ static mut DEFAULT_TP: usize = 0;
 extern "C" {
     /// Início da janela de usuário (depois da pilha do kernel), alinhado a 4K.
     static _suser_start: u8;
+    /// Início do código de tarefas (seção .user.text), alinhado a 4K.
+    static _suser_text: u8;
     /// Fim da seção .user.text (código executável de tarefas).
     static _euser_text: u8;
     /// Início da seção .user.bss (dados não inicializados de tarefas/servidores).
@@ -289,11 +291,11 @@ pub fn task_regions(pid: usize) -> [Region; 4] {
     }
 }
 
-/// Início da janela de usuário (`_suser_start`, símbolo do linker).
+/// Início do código de tarefas (`_suser_text`, símbolo do linker).
 pub fn user_start() -> usize {
     #[cfg(target_arch = "riscv32")]
     {
-        unsafe { core::ptr::addr_of!(_suser_start) as usize }
+        unsafe { core::ptr::addr_of!(_suser_text) as usize }
     }
     #[cfg(not(target_arch = "riscv32"))]
     {

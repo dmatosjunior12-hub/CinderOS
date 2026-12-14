@@ -30,6 +30,8 @@ extern "C" {
     static _kernel_stack_top: usize;
     /// Início da janela de usuário (depois da pilha do kernel), alinhado a 4K.
     static _suser_start: u8;
+    /// Início do código de tarefas (seção .user.text), alinhado a 4K.
+    static _suser_text: u8;
     static _euser_text: u8;
     /// Fim da RAM do kernel, definido pelo linker script.
     static _kernel_ram_end: u8;
@@ -99,7 +101,7 @@ pub extern "C" fn trap_handler(
                 let mstatus_val: usize;
                 core::arch::asm!("csrr {0}, mstatus", out(reg) mstatus_val);
                 let mpp = (mstatus_val >> 11) & 3;
-                let inside = core::ptr::addr_of!(_suser_start) as usize <= _mepc
+                let inside = core::ptr::addr_of!(_suser_text) as usize <= _mepc
                     && _mepc < core::ptr::addr_of!(_euser_text) as usize;
                 dbg_putc(b'F');
                 dbg_hex(mcause);
