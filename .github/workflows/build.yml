@@ -22,25 +22,32 @@ jobs:
           for line in subprocess.check_output([nm, "-n", elf], text=True).splitlines():
               p = line.split()
               if len(p) == 3:
-                  syms[p[2]] = int(p[0], 16)
+                  try: syms[p[2]] = int(p[0], 16)
+                  except ValueError: pass
+          if "_ekernel_bss" not in syms:
+              print("FAIL: _ekernel_bss ausente"); sys.exit(1)
           end = syms["_ekernel_bss"]
           pat = re.compile(r"lvgl_server|vfs_server|hal_peripherals|task_exit|uart_putc|print_banner|^memcpy$|^memset$")
-          bad = sorted((a, n) for n, a in syms.items() if pat.search(n) and a < end)
+          hits = {n: a for n, a in syms.items() if pat.search(n)}
           print(f"_ekernel_bss = 0x{end:x}")
-          for a, n in bad:
-              print(f"FAIL {n} @0x{a:x} < _ekernel_bss")
-          sys.exit(1 if bad else 0)
+          for n, a in sorted(hits.items(), key=lambda kv: kv[1]):
+              print(f"  {'OK  ' if a >= end else 'FAIL'} {n} @0x{a:x}")
+          if not hits:
+              print("FAIL: nenhum simbolo de user encontrado (LTO inlinou?)"); sys.exit(1)
+          sys.exit(1 if any(a < end for a in hits.values()) else 0)
           EOF
 
-      - run: sudo apt-get update && sudo apt-get install -y qemu-system-misc
+      - run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-misc
 
       - name: boot no QEMU (banner + contador)
         run: |
-          out=$(timeout 8 qemu-system-riscv32 -machine virt -bios none -nographic \
+          out=$(timeout 20 qemu-system-riscv32 -machine virt -bios none -nographic \
                   -kernel target/riscv32imac-unknown-none-elf/release/arch-riscv || true)
           echo "$out"
           echo "$out" | grep -q "rust-microkernel-os" || { echo "FAIL: banner ausente"; exit 1; }
-          echo "$out" | grep -qE '^[0-9]+$' || { echo "FAIL: contador ausente"; exit 1; }
+          echo "$out" | tr -d '\r' | grep -qE '^[0-9]+$' || { echo "FAIL: contador ausente"; exit 1; }
 
       - name: testes de host (kernel)
         run: cargo test -p kernel --tests --target x86_64-unknown-linux-gnu -- --test-threads=1

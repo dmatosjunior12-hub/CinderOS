@@ -9,8 +9,12 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 pub use syscall_abi::{IpcMessage, KernelError, KernelResult, Syscall};
 
-/// Máximo de tarefas concorrentes (kernels pequenos, memória limitada).
-pub const MAX_TASKS: usize = 8;
+/// Máximo de tarefas concorrentes.
+/// Custo por tarefa (rv32): ~420 B em TASKS + 4 KB stack (.user.stacks)
+/// + 128 B FRAMES. Com 16 tarefas: 64 KB de stacks; cabe no RAM_USER
+/// (bss ~220 KB + pool 64 KB + stacks 64 KB = 348 KB de 384 KB).
+/// O shim já indexa QUEUE_ITEM_SIZE[16].
+pub const MAX_TASKS: usize = 16;
 
 /// Tick do escalonador em ms.
 pub const TICK_MS: u64 = 10;
@@ -168,30 +172,6 @@ extern "C" {
     static _euser_bss: u8;
     /// Fim da RAM do kernel, definido pelo linker script.
     static _kernel_ram_end: u8;
-}
-
-/// Valida que um ponteiro de usuário aponta para uma região legível/gravável
-/// dentro da janela de usuário (`[_suser_start, _kernel_ram_end)`) e não
-/// ultrapassa os limites. No host (sem linker script que defina essas seções)
-/// só valida não-nulo e alinhamento.
-fn valid_range(ptr: usize, len: usize) -> bool {
-    if ptr == 0 || ptr % 4 != 0 {
-        return false;
-    }
-    let Some(end) = ptr.checked_add(len) else {
-        return false;
-    };
-    #[cfg(target_arch = "riscv32")]
-    unsafe {
-        let s = core::ptr::addr_of!(_suser_start) as usize;
-        let e = core::ptr::addr_of!(_kernel_ram_end) as usize;
-        return ptr >= s && end <= e;
-    }
-    #[cfg(not(target_arch = "riscv32"))]
-    {
-        let _ = end;
-        true
-    }
 }
 
 /// Valida que um ponteiro de usuário aponta para uma região dentro dos dados
