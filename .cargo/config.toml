@@ -3,7 +3,7 @@ target = "riscv32imac-unknown-none-elf"
 
 [target.riscv32imac-unknown-none-elf]
 # Linker script com o mapa de memória do kernel/user-space.
-rustflags = ["-C", "link-arg=-Tmemory-qemu.x"]
+rustflags = ["-C", "link-arg=-Tmemory-qemu.x", "-C", "link-arg=--no-relax"]
 # Runner para boot em simulação QEMU RISC-V virt (exige qemu-system-riscv32 instalado).
 runner = "qemu-system-riscv32 -machine virt -bios none -nographic -kernel"
 
