@@ -1,10 +1,15 @@
 # trap.S - ponto de entrada de trap RISC-V (modo Máquina).
 #
-# Salva os registradores de propósito geral no frame da tarefa atual,
-# chama `trap_handler` (Rust) que decide a próxima tarefa, restaura o
-# contexto e executa `mret`.
+# Usa mscratch para alternar entre a pilha do usuário (sp) e a pilha do kernel
+# (mscratch). Ao entrar no trap: csrrw sp, mscratch, sp troca sp (usuário)
+# com mscratch (kernel), salvando o sp do usuário em mscratch. Os registradores
+# são salvos na pilha do kernel. Antes do mret, restaura o sp do usuário do
+# frame (slot 30) e devolve o sp do kernel para mscratch.
 #
-# O frame tem 30 registradores (128 bytes, alinhado a 16 para o ABI).
+# O frame tem 31 palavras (124 bytes, alocado 128 para alinhamento ABI):
+# slots 0-29 = 30 GPRs (ra, gp, tp, t0-t2, s0-s1, a0-a7, s2-s11, t3-t6),
+# slot 30    = sp do usuário (salvo de mscratch na entrada).
+#
 # A seção `.trap` é referenciada pelo linker script `memory.x` via
 # KEEP(*(.trap)).
 
@@ -80,28 +85,38 @@
 .global trap_entry
 .type trap_entry, @function
 trap_entry:
-    # Frame da tarefa interrompida primeiro (preserva a0..a7 originais).
+    # Troca para a pilha do kernel: sp = mscratch (sp do kernel), mscratch = sp antigo (usuário).
+    csrrw sp, mscratch, sp
+
+    # Salva os 30 GPRs na pilha do kernel (sp agora aponta para ela).
     SAVE_GPREGS
 
+    # Salva o sp do usuário (mscratch) no slot 30 do frame.
+    csrr t0, mscratch      # t0 = sp do usuário (mscratch, já salvo em SAVE_GPREGS)
+    sw   t0, 30 * 4(sp)    # salva no slot 30
+
+    # Argumentos para trap_handler: mcause, mepc, tf_sp, syscall_num, arg0, arg1, arg2.
     csrr a0, mcause
     csrr a1, mepc
-    mv   a2, sp            # tf_sp: início do frame (sp atualizado)
-    # Argumentos do syscall salvos no frame: a7=número, a0-a2=args.
-    lw   a3, 15 * 4(sp)    # syscall number
-    lw   a4,  8 * 4(sp)    # arg0
-    lw   a5,  9 * 4(sp)    # arg1
-    lw   a6, 10 * 4(sp)    # arg2
+    mv   a2, sp            # tf_sp: início do frame na pilha do kernel
+    lw   a3, 15 * 4(sp)    # syscall number (a7 foi salvo no slot 15)
+    lw   a4,  8 * 4(sp)    # arg0 (a0 no slot 8)
+    lw   a5,  9 * 4(sp)    # arg1 (a1 no slot 9)
+    lw   a6, 10 * 4(sp)    # arg2 (a2 no slot 10)
 
     mv   s0, a0            # s0 = mcause (callee-saved, sobrevive à call)
-    call trap_handler      # a0 = novo stack pointer a restaurar
+    call trap_handler      # a0 = endereço do frame na pilha do kernel (igual a tf_sp)
 
-    mv   sp, a0
+    mv   sp, a0            # sp = frame da próxima tarefa na pilha do kernel
     # Restaura mepc da próxima tarefa ANTES de restaurar registradores
     # (não destrói t0 que LOAD_GPREGS vai restaurar).
     la t0, NEXT_MEPC
     lw t0, 0(t0)
     csrw mepc, t0
-    LOAD_GPREGS
-    addi sp, sp, 32 * 4
+    LOAD_GPREGS            # carrega 30 GPRs do frame da próxima tarefa
+    lw   t0, 30 * 4(sp)    # t0 = sp do usuário da próxima tarefa (slot 30)
+    addi sp, sp, 32 * 4    # desaloca o frame: sp volta ao topo da pilha do kernel
+    csrw  mscratch, sp     # mscratch = sp do kernel (para a próxima entrada de trap)
+    mv    sp, t0           # sp = sp do usuário da próxima tarefa
     mret
 .size trap_entry, . - trap_entry

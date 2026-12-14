@@ -25,6 +25,8 @@ extern "C" {
     static mut NEXT_MEPC: usize;
     /// Fim do .bss do kernel, definido pelo linker script.
     static mut _ekernel_bss: usize;
+    /// Topo da pilha dedicada do kernel (modo Machine), usado para inicializar mscratch.
+    static _kernel_stack_top: usize;
     /// Início da janela de usuário (depois da pilha do kernel), alinhado a 4K.
     static _suser_start: u8;
     /// Fim da RAM do kernel, definido pelo linker script.
@@ -36,7 +38,7 @@ static mut TIMER_ENABLED: bool = false;
 
 /// Handler de trap chamado por `trap.S`.
 /// Recebe mcause, mepc, ponteiro do trap frame e os argumentos de syscall salvos.
-/// Retorna o novo stack pointer a ser restaurado pelo `trap.S`.
+/// Retorna o endereço do frame na pilha do kernel a ser restaurado pelo `trap.S`.
 #[no_mangle]
 pub extern "C" fn trap_handler(
     mcause: usize,
@@ -49,7 +51,6 @@ pub extern "C" fn trap_handler(
 ) -> usize {
     unsafe {
         let old_pid = kernel::current_pid();
-        kernel::save_current_sp(tf_sp);
 
         let cause = mcause & 0xFFF;
         let is_interrupt = mcause & (1 << (usize::BITS - 1)) != 0;
@@ -81,13 +82,19 @@ pub extern "C" fn trap_handler(
                 RiscvArch::enable_interrupts();
                 RiscvArch::set_timer(kernel::TICK_MS);
             }
-            // SAFETY: tf_sp aponta para o frame de 32 registradores salvo por
+            // SAFETY: tf_sp aponta para o frame de 31 registradores salvo por
             // trap.S; o slot a0 está no deslocamento 8*4 do frame. Escreve o
             // retorno da syscall para ser restaurado por LOAD_GPREGS ao usuário.
             core::ptr::write_unaligned((tf_sp as *mut usize).add(8), ret);
         } else {
             // Exceção não-ecall: tarefa com fault é removida, scheduler pega próxima.
             kernel::kill_current();
+        }
+
+        // SAFETY: tf_sp aponta para o frame de 31 usizes na pilha do kernel.
+        // old_pid == 0 não salva nada (nenhuma tarefa em execução ainda).
+        if old_pid != 0 {
+            kernel::save_frame(old_pid, tf_sp);
         }
 
         // Restaura MPIE e ajusta MPP no mret: limpa MPP (bits 12-11) e seta
@@ -101,18 +108,18 @@ pub extern "C" fn trap_handler(
             );
         }
 
-        let next_pid = kernel::schedule_next();
-        kernel::set_current_pid(next_pid);
-        let next_sp = kernel::task_sp(next_pid);
-        if next_sp == 0 {
-            // Nenhuma tarefa válida: mantém contexto atual (sp e mepc).
-            kernel::set_current_pid(old_pid);
-            kernel::set_next_mepc(kernel::task_mepc(old_pid));
-            tf_sp
-        } else {
-            kernel::set_next_mepc(kernel::task_mepc(next_pid));
-            next_sp
+        let mut next_pid = kernel::schedule_next();
+        // Carrega o frame da próxima tarefa de FRAMES para a pilha do kernel,
+        // com fallback para a idle se o PID for inválido.
+        if !kernel::load_frame(next_pid, tf_sp) {
+            next_pid = kernel::idle_pid();
+            kernel::load_frame(next_pid, tf_sp);
         }
+        kernel::set_current_pid(next_pid);
+        kernel::set_next_mepc(kernel::task_mepc(next_pid));
+        // Retorna o endereço do frame na pilha do kernel; o trap.S restaura
+        // os registradores de lá e faz mret para a próxima tarefa.
+        tf_sp
     }
 }
 
@@ -122,6 +129,10 @@ impl Arch for RiscvArch {
         let entry: usize = trap_entry as *const () as usize;
         unsafe {
             asm!("csrw mtvec, {0}", in(reg) entry);
+            // Inicializa mscratch com o topo da pilha do kernel: na entrada de trap,
+            // `csrrw sp, mscratch, sp` troca sp do usuário com este valor, garantindo
+            // que o trap sempre rode na pilha dedicada do kernel.
+            asm!("csrw mscratch, {0}", in(reg) core::ptr::addr_of!(_kernel_stack_top) as usize);
         }
         // Liga MTIE (bit 7 de mie) para o timer do kernel gerar interrupções.
         // Sem isso, a init_task entra em wfi e nunca acorda.

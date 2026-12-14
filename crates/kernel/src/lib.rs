@@ -113,6 +113,19 @@ static mut TASK_STACKS: [Stack; MAX_TASKS] = [Stack([0; 1024]); MAX_TASKS];
 /// mepc da próxima tarefa a ser restaurado (lido pelo trap.S antes do mret).
 #[no_mangle]
 static mut NEXT_MEPC: usize = 0;
+
+/// Frame de trap salvo na pilha do kernel: 30 GPRs + sp do usuário (slot 30).
+/// Slot 30 guarda o sp da tarefa em U-mode, recuperado de mscratch na entrada do trap.
+#[repr(C, align(16))]
+#[derive(Copy, Clone)]
+struct TrapFrame {
+    regs: [usize; 31],
+}
+
+/// Um frame de trap por tarefa, armazenado na pilha dedicada do kernel.
+/// A troca de mscratch (trap.S) alterna entre sp de usuário e sp do kernel;
+/// este array guarda o estado completo de cada tarefa entre traps.
+static mut FRAMES: [TrapFrame; MAX_TASKS] = [TrapFrame { regs: [0; 31] }; MAX_TASKS];
 /// Total de mensagens IPC enviadas (estatística exposta ao shell via `ipc-stat`).
 static mut IPC_SENT: AtomicUsize = AtomicUsize::new(0);
 /// Valor padrão de `gp` copiado do contexto de boot (usado nos frames iniciais).
@@ -136,7 +149,9 @@ fn valid_range(ptr: usize, len: usize) -> bool {
     if ptr == 0 || ptr % 4 != 0 {
         return false;
     }
-    let Some(end) = ptr.checked_add(len) else { return false };
+    let Some(end) = ptr.checked_add(len) else {
+        return false;
+    };
     #[cfg(target_arch = "riscv32")]
     unsafe {
         let s = core::ptr::addr_of!(_suser_start) as usize;
@@ -168,15 +183,18 @@ pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
         // Recicla PID pelo índice do slot: mantém PID ≤ MAX_TASKS e
         // QUEUE_ITEM_SIZE[pid-1] sempre válido (shim FreeRTOS).
         let pid = slot + 1;
-        // Aloca pilha do pool estático; sp aponta para o início do frame (128 B abaixo do topo).
+        // Pilha de usuário da tarefa: sp começa abaixo do frame inicial de trap.
         let stack_top = TASK_STACKS[slot].0.as_mut_ptr().add(1024) as usize;
-        let frame_start = stack_top - 32 * 4;
-        // Monta frame inicial: ra = task_exit, gp/tp = do boot, a0 = 0, restante zero (BSS já zerou).
-        core::ptr::write_unaligned(frame_start as *mut usize, task_exit as usize); // slot 0: ra
-        core::ptr::write_unaligned((frame_start + 1 * 4) as *mut usize, DEFAULT_GP); // slot 1: gp
-        core::ptr::write_unaligned((frame_start + 2 * 4) as *mut usize, DEFAULT_TP); // slot 2: tp
-        core::ptr::write_unaligned((frame_start + 8 * 4) as *mut usize, pv); // slot 8: a0 = pvParameters
-        TASKS[slot] = Some(Task::new(pid, priority, frame_start, entry, CURRENT_PID));
+        let user_sp = stack_top - 32 * 4;
+        // Escreve o frame inicial de trap em FRAMES[slot] (pilha do kernel), não na pilha da tarefa.
+        // ra = task_exit, gp/tp = do boot, a0 = pvParameters, sp = user_sp.
+        // Demais registradores ficam zero (BSS já zerou FRAMES estaticamente).
+        FRAMES[slot].regs[0] = task_exit as *const () as usize;
+        FRAMES[slot].regs[1] = DEFAULT_GP;
+        FRAMES[slot].regs[2] = DEFAULT_TP;
+        FRAMES[slot].regs[8] = pv;
+        FRAMES[slot].regs[30] = user_sp;
+        TASKS[slot] = Some(Task::new(pid, priority, user_sp, entry, CURRENT_PID));
         Ok(pid)
     }
 }
@@ -202,12 +220,46 @@ pub fn idle_pid() -> usize {
     unsafe { IDLE_PID }
 }
 
-/// Salva o stack pointer da tarefa atual (chamado pelo `trap_handler` da arch).
-pub unsafe fn save_current_sp(sp: usize) {
-    let pid = CURRENT_PID;
-    if let Some(task) = TASKS.iter_mut().flatten().find(|t| t.pid == pid) {
-        task.sp = sp;
+/// Retorna o slot de FRAMES para um PID válido (1..=MAX_TASKS), ou None.
+fn slot_of(pid: usize) -> Option<usize> {
+    if pid == 0 || pid > MAX_TASKS {
+        None
+    } else {
+        Some(pid - 1)
     }
+}
+
+/// Salva o frame de trap completo (30 GPRs + sp do usuário) de `tf_sp` na pilha do kernel
+/// para `FRAMES[pid]`. Chamado pelo `trap_handler` antes de escolher a próxima tarefa.
+/// Retorna false se `pid` for inválido (0 ou > MAX_TASKS).
+pub unsafe fn save_frame(pid: usize, tf_sp: usize) -> bool {
+    // SAFETY: tf_sp aponta para um frame de 31 usizes válido na pilha do kernel;
+    // slot_of garante que o índice esteja dentro dos limites (MAX_TASKS).
+    let Some(slot) = slot_of(pid) else {
+        return false;
+    };
+    let frame = &mut FRAMES[slot];
+    for i in 0..31 {
+        frame.regs[i] = core::ptr::read_unaligned((tf_sp + i * 4) as *const usize);
+    }
+    true
+}
+
+/// Carrega o frame de trap de `FRAMES[pid]` para o frame na pilha do kernel em `tf_sp`.
+/// Chamado pelo `trap_handler` depois de escolher a próxima tarefa, antes de retornar
+/// para o `trap.S` restaurar registradores e fazer `mret`.
+/// Retorna false se `pid` for inválido.
+pub unsafe fn load_frame(pid: usize, tf_sp: usize) -> bool {
+    // SAFETY: tf_sp aponta para um frame de 31 usizes válido na pilha do kernel;
+    // slot_of garante que o índice esteja dentro dos limites (MAX_TASKS).
+    let Some(slot) = slot_of(pid) else {
+        return false;
+    };
+    let frame = &FRAMES[slot];
+    for i in 0..31 {
+        core::ptr::write_unaligned((tf_sp + i * 4) as *mut usize, frame.regs[i]);
+    }
+    true
 }
 
 /// Salva o `mepc` da tarefa atual (chamado pelo `trap_handler` da arch).
@@ -494,7 +546,8 @@ pub fn syscall_handler(syscall: Syscall, a0: usize, a1: usize, a2: usize) -> usi
             }
             // Só lê da própria caixa (src==0), de quem me criou (filha) ou de si mesmo.
             let me = unsafe { CURRENT_PID };
-            let allowed = a0 == 0 || a0 == me
+            let allowed = a0 == 0
+                || a0 == me
                 || unsafe { TASKS.iter().flatten().any(|t| t.pid == a0 && t.owner == me) };
             if !allowed {
                 return KernelError::Denied as usize;

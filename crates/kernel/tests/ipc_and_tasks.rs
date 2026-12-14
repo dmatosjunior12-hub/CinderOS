@@ -22,10 +22,8 @@ fn tasks_ipc_and_limits() {
     // sp e mepc persistem (regressao: escritas em copia de Option<Task>)
     unsafe {
         set_current_pid(a);
-        save_current_sp(0xdead);
         save_current_mepc(0x1234);
     }
-    assert_eq!(task_sp(a), 0xdead);
     assert_eq!(task_mepc(a), 0x1234);
     assert_eq!(task_mepc(b), 0x200, "mepc inicial deve ser o entry");
     assert_eq!(task_sp(b) % 16, 0, "pilha alinhada a 16 B");
