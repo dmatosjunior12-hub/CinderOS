@@ -236,7 +236,7 @@ impl Arch for RiscvArch {
     }
 
     /// Apenas reprograma mtimecmp (rearme). Não habilita MIE/MTIE.
-    /// `ticks` está em ms; o mtime do QEMU virt roda a 10 MHz → 1 ms = 10_000 ciclos.
+    /// `ticks` está em ms; o mtime do QEMU virt roda a 10 MHz (MTIME_HZ).
     fn set_timer(ticks: u64) {
         // CLINT (QEMU virt): base 0x0200_0000.
         // mtime em 0x0200_BFF8, mtimecmp hart 0 em 0x0200_4000.
@@ -244,11 +244,24 @@ impl Arch for RiscvArch {
         const MTIME_HI: usize = 0x0200_BFFC;
         const MTIMECMP_LO: usize = 0x0200_4000;
         const MTIMECMP_HI: usize = 0x0200_4004;
+        // Frequência do mtime (QEMU virt CLINT roda a 10 MHz).
+        const MTIME_HZ: u64 = 10_000_000;
         unsafe {
-            let ticks_cycles = ticks * 10_000;
-            let mtime_lo = core::ptr::read_volatile(MTIME_LO as *const u32);
-            let mtime_hi = core::ptr::read_volatile(MTIME_HI as *const u32);
-            let mtime = (mtime_hi as u64) << 32 | mtime_lo as u64;
+            // Leitura consistente de 64 bits do mtime em RV32: padrão hi/lo/hi
+            // com retry. Evita ler um valor inconsistente se o timer avançar
+            // entre as leituras de lo e hi.
+            let mut mtime_hi = core::ptr::read_volatile(MTIME_HI as *const u32) as u64;
+            let mut mtime_lo = core::ptr::read_volatile(MTIME_LO as *const u32) as u64;
+            loop {
+                let hi_again = core::ptr::read_volatile(MTIME_HI as *const u32) as u64;
+                if hi_again == mtime_hi {
+                    break;
+                }
+                mtime_hi = hi_again;
+                mtime_lo = core::ptr::read_volatile(MTIME_LO as *const u32) as u64;
+            }
+            let mtime = (mtime_hi << 32) | mtime_lo;
+            let ticks_cycles = ticks * MTIME_HZ / 1000;
             let target = mtime + ticks_cycles;
             // Ordem segura para escrita de 64 bits em RV32: hi = -1 primeiro
             // (desarma interrupção durante a atualização), depois lo, depois hi.
