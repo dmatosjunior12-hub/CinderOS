@@ -103,6 +103,7 @@ SECTIONS
     .user.rodata : ALIGN(16)
     {
         *(.user.rodata .user.rodata.*);
+        *compiler_builtins*(.rodata .rodata.*);
         *lvgl_server*(.rodata .rodata.*);
         *vfs_server*(.rodata .rodata.*);
     } > FLASH_USER
@@ -119,6 +120,7 @@ SECTIONS
     {
         _suser_bss = .;
         *(.user.bss .user.bss.*);
+        *compiler_builtins*(.bss .bss.* .sbss .sbss.*);
         *lvgl_server*(.bss .bss.* .sbss .sbss.*);
         *vfs_server*(.bss .bss.* .sbss .sbss.*);
         _euser_bss = .;

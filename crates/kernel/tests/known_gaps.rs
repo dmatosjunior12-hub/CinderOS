@@ -3,7 +3,6 @@
 use kernel::*;
 
 #[test]
-#[ignore = "Sleep ainda e no-op: vTaskDelay nao atrasa"]
 fn sleep_should_block_task() {
     let a = add_task(1, 0, 0x100).unwrap();
     unsafe { set_current_pid(a) };
@@ -14,7 +13,6 @@ fn sleep_should_block_task() {
 }
 
 #[test]
-#[ignore = "Spawn aceita entry = 0 sem validar"]
 fn spawn_should_reject_null_entry() {
     assert_eq!(syscall_handler(Syscall::Spawn, 0, 1, 0), 0);
 }
