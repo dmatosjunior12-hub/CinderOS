@@ -71,6 +71,7 @@ impl Task {
 #[link_section = ".user.text"]
 #[no_mangle]
 pub extern "C" fn task_exit() -> ! {
+    #[cfg(target_arch = "riscv32")]
     unsafe {
         core::arch::asm!(
             "ecall",
@@ -78,6 +79,11 @@ pub extern "C" fn task_exit() -> ! {
             in("a0") 0usize,
             options(nostack),
         );
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        // Em builds de host (testes), task_exit nunca é invocado de verdade;
+        // apenas garante que a função não retorne.
     }
     loop {
         core::hint::spin_loop();
@@ -110,6 +116,7 @@ static mut DEFAULT_GP: usize = 0;
 /// Valor padrão de `tp` copiado do contexto de boot (usado nos frames iniciais).
 static mut DEFAULT_TP: usize = 0;
 
+#[cfg(target_arch = "riscv32")]
 extern "C" {
     static _kernel_ram_start: usize;
     static _kernel_ram_end: usize;
@@ -121,22 +128,31 @@ extern "C" {
 
 /// Valida que um ponteiro de usuário aponta para uma região legível/gravável
 /// (RAM do kernel ou pool de usuário) e não ultrapassa os limites.
+/// No host (sem linker script que defina essas seções) só valida
+/// não-nulo e alinhamento; a verificação de região é do alvo riscv.
 fn valid_ptr(ptr: usize) -> bool {
     if ptr == 0 || ptr % 4 != 0 {
         return false;
     }
-    let end = match ptr.checked_add(core::mem::size_of::<IpcMessage>()) {
-        Some(e) => e,
-        None => return false,
-    };
-    unsafe {
-        let ks = core::ptr::addr_of!(_kernel_ram_start) as usize;
-        let ke = core::ptr::addr_of!(_kernel_ram_end) as usize;
-        let us = core::ptr::addr_of!(_suser_pool) as usize;
-        let ue = core::ptr::addr_of!(_euser_pool) as usize;
-        let ss = core::ptr::addr_of!(_suser_stacks) as usize;
-        let se = core::ptr::addr_of!(_euser_stacks) as usize;
-        (ptr >= ks && end <= ke) || (ptr >= us && end <= ue) || (ptr >= ss && end <= se)
+    #[cfg(target_arch = "riscv32")]
+    {
+        let end = match ptr.checked_add(core::mem::size_of::<IpcMessage>()) {
+            Some(e) => e,
+            None => return false,
+        };
+        unsafe {
+            let ks = core::ptr::addr_of!(_kernel_ram_start) as usize;
+            let ke = core::ptr::addr_of!(_kernel_ram_end) as usize;
+            let us = core::ptr::addr_of!(_suser_pool) as usize;
+            let ue = core::ptr::addr_of!(_euser_pool) as usize;
+            let ss = core::ptr::addr_of!(_suser_stacks) as usize;
+            let se = core::ptr::addr_of!(_euser_stacks) as usize;
+            return (ptr >= ks && end <= ke) || (ptr >= us && end <= ue) || (ptr >= ss && end <= se);
+        }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        true
     }
 }
 
