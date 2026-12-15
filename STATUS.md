@@ -101,6 +101,8 @@ Patches 1-8 aplicados, commitados e pushados para `origin/master`, com CI verde 
 
 - **Patch 11b**: limpeza de código morto — removido Task.sp/entry/restarts, NEXT_SP, set_next_sp/next_sp, task_sp(), static mut IPC_SENT, [workspace.dependencies] inutilizado; comentários esclarecedores em net-server e arch-arm.
 
+- **Patch 12**: correção do fault de boot no vfs-server — substituiu 4 literais `b"..."` em `ramfs_init()` por `static [u8; N]` com `#[link_section = ".user.rodata"]` (mesmo padrão de `BANNER` em `main.rs`), evitando que dados de U-mode caiam em `.kernel.rodata` (fora das regiões PMP da tarefa) sob LTO fat. Step de boot no CI agora reprova qualquer linha `F<pc> <sp> [IO][UM]` no `boot.log`.
+
 ### Armadilha conhecida — step `nm` do CI
 
 O LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.kernel.text` (abaixo de `_ekernel_bss`) e quebrar o step `nm` do CI. A solução foi trocar indexação de array por aritmética de ponteiro (`as_ptr().add` / `as_mut_ptr().add`) no VFS, não apenas ajustar linker scripts (ver commits `5c28411` e `2031af4`).
@@ -112,7 +114,6 @@ O LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.ke
 3. IPC bloqueante / `IpcCall` de verdade.
 4. Syscalls de cópia validada.
 5. Camada de placa ESP32-C3/C6 + imagem bootável.
-6. **Correção do fault de boot em `lvgl_server_entry`**: diagnóstico em andamento — o CI (Patch 11a) agora desassembla cada PC de fault em volta do endereço e imprime ::error::FAULT-PC com dono (símbolo + offset) e instruções. Aguardar saída do CI para identificar a instrução exata (mcause=5, U-mode load access fault) e a região PMP negada. Não corrigir sem a causa confirmada.
 
 ### Itens já resolvidos (não são mais débitos)
 
@@ -120,3 +121,4 @@ O LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.ke
 - `kill_current` funciona via Zombie + `Delete`.
 - `MAX_TASKS=16` já está em vigor (não mais 8).
 - `IpcSend` carimba `msg.src` com `current_pid`.
+- **Fault de boot no vfs-server**: corrigido no Patch 12 — literais `b"..."` em `ramfs_init()` substituídos por `static [u8; N]` com `#[link_section = ".user.rodata"]` (fora de `.kernel.rodata`, dentro da região PMP RX da tarefa). CI agora rejeita qualquer linha `F<pc> <sp> [IO][UM]` no `boot.log`.

@@ -67,6 +67,7 @@ Estas decisões estão implementadas e testadas. Não as questione em novas sess
 ## Armadilhas conhecidas
 
 - **LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.kernel.text` e quebrar o step `nm` do CI** (ver commits `5c28411` e `2031af4`: a solução foi trocar indexação de array por aritmética de ponteiro no VFS, não apenas ajustar linker scripts).
+- **Literais `b"..."` puros em código de U-mode vão para `.rodata.str1.1` e, sob LTO fat, podem cair em `.kernel.rodata` (fora das regiões PMP da tarefa).** O `link_section` do código não arrasta o dado: usar `static [u8; N]` com `#[link_section = ".user.rodata"]` explícito (mesmo padrão de `BANNER` em `main.rs`) para todo dado de U-mode lido em modo usuário.
 - **`valid_own` só aceita buffer IPC na stack da própria tarefa** (não valida endereços de usuário arbitrários).
 - **QEMU/clang não instaláveis localmente sem root/sudo** — passos de QEMU no CI rodam em `ubuntu-latest` com sudo; localmente só `cargo check`/`cargo build` são verificáveis.
 
@@ -76,19 +77,17 @@ Estas decisões estão implementadas e testadas. Não as questione em novas sess
 
 - **Fases 1-3**: funcionais (boot QEMU com banner `fase 6 (PMP + U-mode isolado) pronto` + contador preemptado pelo timer; IPC; FreeRTOS-shim compilável).
 - **Fases 4-6**: stubs honestos (VFS, LVGL, JS-runtime, ELF-loader sem lib real; dependem de hardware/QEMU).
-- **Patches 1-8 aplicados, CI verde em cada um** (ver STATUS.md).
+- **Patches 1-12 aplicados, CI verde em cada um** (ver STATUS.md).
 - **Working tree limpo** em `origin/master`.
 
 ---
 
 ## Backlog em ordem (próximos patches)
 
-1. **Patch 10 (recomendado): gates `#[cfg(target_arch = "riscv32")]`** para compilar/testar no host e rodar testes de `encode_pmp`.
-2. **Limpeza de código morto**: `Task.sp`/`entry`/`restarts`, `NEXT_SP`, deps de workspace não usadas, `net-server` vazio, `arch-arm` stub.
-3. **`.user.bss` por tarefa** (maior mudança arquitetural restante — merece spec antes de código).
-4. **IPC bloqueante / `IpcCall` de verdade**.
-5. **Syscalls de cópia validada**.
-6. **Camada de placa ESP32-C3/C6 + imagem bootável**.
+1. **`.user.bss` por tarefa** (maior mudança arquitetural restante — merece spec antes de código).
+2. **IPC bloqueante / `IpcCall` de verdade**.
+3. **Syscalls de cópia validada**.
+4. **Camada de placa ESP32-C3/C6 + imagem bootável**.
 
 ---
 
