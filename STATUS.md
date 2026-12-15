@@ -91,18 +91,24 @@ Patches 1-8 aplicados, commitados e pushados para `origin/master`, com CI verde 
 - **Patch 7**: freertos-shim — `#[link_section = ".user.text"]` em 9 funções + `.user.bss` em `QUEUE_ITEM_SIZE`
 - **Patch 8**: timer — leitura consistente hi/lo/hi do mtime com retry; constante nomeada `MTIME_HZ = 10_000_000`
 
+- **Patch 9**: documentação (README.md, CLAUDE.md, STATUS.md).
+- **Patch 9.1**: errata — `valid_user_ptr` corrigido em CLAUDE.md, PMP e stubs IpcCall/IrqBind documentados no README, "varredura limitada" descrita, endereços absolutos removidos.
+- **Patch 10**: gates `#[cfg(target_arch = "riscv32")]` em `arch-riscv` (lib, main, servidores) + teste `encode_alinha_grain_4k` + CI (`cargo test -p arch-riscv --lib`).
+- **Patch 10.1**: completa gates de host — `freertos-shim` syscall helper, `main.rs` `#![cfg(target_arch = "riscv32")]`, API parity de `RiscvArch`, CLAUDE.md `valid_user_ptr`, CI `cargo check --workspace` no host.
+- **Patch 10.2**: remove `required-features` do `[[bin]]` do `arch-riscv` (eliminava build silencioso sem ELF); `#![cfg]` de `main.rs` vira gates por-item com `panic_handler` stub de host; CI volta a `cargo build -p arch-riscv --release`.
+
 ### Armadilha conhecida — step `nm` do CI
 
 O LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.kernel.text` (abaixo de `_ekernel_bss`) e quebrar o step `nm` do CI. A solução foi trocar indexação de array por aritmética de ponteiro (`as_ptr().add` / `as_mut_ptr().add`) no VFS, não apenas ajustar linker scripts (ver commits `5c28411` e `2031af4`).
 
 ### Débitos restantes (backlog em ordem)
 
-1. **PATCH 10 (recomendado):** gates `#[cfg(target_arch = "riscv32")]` para compilar/testar no host e rodar testes de `encode_pmp`.
-2. Limpeza de código morto: `Task.sp`/`entry`/`restarts`, `NEXT_SP`, deps de workspace não usadas, `net-server` vazio (stub), `arch-arm` stub.
-3. `.user.bss` por tarefa (maior mudança arquitetural restante — merece spec antes de código).
-4. IPC bloqueante / `IpcCall` de verdade.
-5. Syscalls de cópia validada.
-6. Camada de placa ESP32-C3/C6 + imagem bootável.
+1. Limpeza de código morto: `Task.sp`/`entry`/`restarts`, `NEXT_SP`, deps de workspace não usadas, `net-server` vazio (stub), `arch-arm` stub (Patch 11).
+2. `.user.bss` por tarefa (maior mudança arquitetural restante — merece spec antes de código).
+3. IPC bloqueante / `IpcCall` de verdade.
+4. Syscalls de cópia validada.
+5. Camada de placa ESP32-C3/C6 + imagem bootável.
+6. **Correção do fault de boot em `lvgl_server_entry`**: diagnóstico pendente — requer o binário exato da run do CI (`49430241040`) para mapear PC `0x80007752` a uma instrução. Endereços do binário local não batem com a anotação SYM do CI (ex.: `lvgl_server_entry=80007590` no CI vs `80007648` local), invalida­ndo a análise por PC. `rustc 1.93.1` local. Não corrigir sem a causa confirmada.
 
 ### Itens já resolvidos (não são mais débitos)
 
