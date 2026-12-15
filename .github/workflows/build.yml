@@ -71,9 +71,42 @@ jobs:
         if: always()
         run: |
           NM=$(find "$(rustc --print sysroot)" -name llvm-nm | head -1)
+          OBJDUMP=$(find "$(rustc --print sysroot)" -name llvm-objdump | head -1)
           ELF=target/riscv32imac-unknown-none-elf/release/arch-riscv
           echo "::error::SYM _suser_start=$($NM -n "$ELF" | grep _suser_start | awk '{print $1}') _euser_text=$($NM -n "$ELF" | grep _euser_text | awk '{print $1}') init_task=$($NM -n "$ELF" | grep init_task | awk '{print $1}') idle_task=$($NM -n "$ELF" | grep idle_task | awk '{print $1}') lvgl_server_entry=$($NM -n "$ELF" | grep lvgl_server_entry | awk '{print $1}') vfs_server_entry=$($NM -n "$ELF" | grep vfs_server_entry | awk '{print $1}') hal_peripherals_entry=$($NM -n "$ELF" | grep hal_peripherals_entry | awk '{print $1}') task_exit=$($NM -n "$ELF" | grep task_exit | awk '{print $1}')"
           echo "::error::FAULTPCS=$(tr -d '\r' < boot.log 2>/dev/null | grep -oE 'F[0-9a-f]+ [0-9a-f]+ [IO][UM]' | tr '\n' '|')"
+          python3 - "$NM" "$OBJDUMP" "$ELF" boot.log <<'EOF'
+          import re, subprocess, sys
+          nm, objdump, elf, log = sys.argv[1:5]
+          try:
+              text = open(log, errors="ignore").read()
+          except FileNotFoundError:
+              text = ""
+          pcs = sorted(set(re.findall(r"F[0-9a-f]+ ([0-9a-f]+) [IO][UM]", text)))
+          if not pcs:
+              sys.exit(0)
+          syms = []
+          for line in subprocess.check_output([nm, "-n", elf], text=True).splitlines():
+              p = line.split()
+              if len(p) >= 3:
+                  try: syms.append((int(p[0], 16), p[2]))
+                  except ValueError: pass
+          syms.sort()
+          try:
+              lines = subprocess.check_output(
+                  [objdump, "-d", "--no-show-raw-insn", elf], text=True).splitlines()
+          except Exception as e:
+              print(f"::error::objdump indisponivel: {e}"); sys.exit(0)
+          for pc_s in pcs:
+              pc = int(pc_s, 16)
+              dono = max(((a, n) for a, n in syms if a <= pc), default=(0, "?"))
+              print(f"::error::FAULT-PC 0x{pc:x} dono={dono[1]}+0x{pc - dono[0]:x}")
+              for i, l in enumerate(lines):
+                  if l.strip().startswith(f"{pc:x}:"):
+                      for w in lines[max(0, i - 6): i + 7]:
+                          print("::error::  " + w.strip())
+                      break
+          EOF
 
       - name: testes de host (kernel + arch-riscv)
         if: always()
