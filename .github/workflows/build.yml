@@ -66,6 +66,8 @@ jobs:
             || { echo "::error::FAIL banner ausente rc=$rc"; exit 1; }
           tr -d '\r' < boot.log 2>/dev/null | grep -qE '^[0-9]+$' \
             || { echo "::error::FAIL contador ausente rc=$rc"; exit 1; }
+          tr -d '\r' < boot.log 2>/dev/null | grep -qE '^F[0-9a-f]+ [0-9a-f]+ [IO][UM]$' \
+            && { echo "::error::FAIL fault de U-mode no boot.log (tarefa morta no boot)"; exit 1; }
 
       - name: dono dos PCs de fault (diag)
         if: always()
