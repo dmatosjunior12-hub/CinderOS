@@ -83,6 +83,18 @@ static mut OPEN_FILES: [OpenFile; MAX_OPEN_FILES] = unsafe { core::mem::zeroed()
 #[link_section = ".user.bss"]
 static mut FILE_COUNT: usize = 0;
 
+// Literais b"..." puros vão para .rodata.str1.1 e, sob LTO fat,
+// podem cair em .kernel.rodata (negado em U-mode). Arrays com
+// link_section explícito garantem .user.rodata (região PMP RX).
+#[link_section = ".user.rodata"]
+static HELLO_NAME: [u8; 9] = *b"hello.txt";
+#[link_section = ".user.rodata"]
+static HELLO_CONTENT: [u8; 51] = *b"Ola, CinderOS! Este eh um arquivo de teste no VFS.\n";
+#[link_section = ".user.rodata"]
+static CONFIG_NAME: [u8; 10] = *b"config.txt";
+#[link_section = ".user.rodata"]
+static CONFIG_CONTENT: [u8; 40] = *b"versao=0.1.0\narquitetura=riscv32\nfase=4\n";
+
 /// Inicializa o RAMFS com arquivos de exemplo.
 fn ramfs_init() {
     unsafe {
@@ -94,15 +106,9 @@ fn ramfs_init() {
         }
 
         // Arquivo de texto de exemplo.
-        add_file(
-            b"hello.txt",
-            b"Ola, CinderOS! Este eh um arquivo de teste no VFS.\n",
-        );
+        add_file(&HELLO_NAME, &HELLO_CONTENT);
         // Arquivo de configuração.
-        add_file(
-            b"config.txt",
-            b"versao=0.1.0\narquitetura=riscv32\nfase=4\n",
-        );
+        add_file(&CONFIG_NAME, &CONFIG_CONTENT);
         // Diretório raiz (implícito).
     }
 }
