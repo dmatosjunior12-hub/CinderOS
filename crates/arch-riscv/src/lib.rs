@@ -14,10 +14,13 @@ use syscall_abi::Syscall;
 
 // Monta o vetor de trap em trap.S. Sem isso `trap_entry` fica indefinido e o
 // link do binário falha (o `cargo check` não linka e não detecta).
+#[cfg(target_arch = "riscv32")]
 global_asm!(include_str!("trap.S"));
 
+#[cfg(target_arch = "riscv32")]
 pub struct RiscvArch;
 
+#[cfg(target_arch = "riscv32")]
 extern "C" {
     /// Ponto de entrada de trap, definido em `trap.S` (seção `.trap`).
     fn trap_entry();
@@ -45,6 +48,7 @@ const DIAG_MAX: usize = 32;
 /// Handler de trap chamado por `trap.S`.
 /// Recebe mcause, mepc, ponteiro do trap frame e os argumentos de syscall salvos.
 /// Retorna o endereço do frame na pilha do kernel a ser restaurado pelo `trap.S`.
+#[cfg(target_arch = "riscv32")]
 #[no_mangle]
 pub extern "C" fn trap_handler(
     mcause: usize,
@@ -178,6 +182,7 @@ pub extern "C" fn trap_handler(
 }
 
 /// Diagnóstico: byte direto na UART do QEMU (M-mode; PMP não afeta).
+#[cfg(target_arch = "riscv32")]
 fn dbg_putc(b: u8) {
     unsafe {
         // Poll com limite: nunca congela dentro do trap.
@@ -190,6 +195,7 @@ fn dbg_putc(b: u8) {
     }
 }
 
+#[cfg(target_arch = "riscv32")]
 fn dbg_hex(v: usize) {
     for i in (0..8).rev() {
         let d = ((v >> (i * 4)) & 0xF) as u8;
@@ -197,6 +203,7 @@ fn dbg_hex(v: usize) {
     }
 }
 
+#[cfg(target_arch = "riscv32")]
 impl Arch for RiscvArch {
     fn init() {
         Self::configure_pmp();
@@ -433,5 +440,22 @@ mod tests {
         // base >> 2 = 0x400, top >> 2 = 0x800
         assert_eq!(addrs[0], 0x1000 >> 2);
         assert_eq!(addrs[1], 0x2000 >> 2);
+    }
+
+    #[test]
+    fn encode_alinha_grain_4k() {
+        // Grain PMP = 4 KiB: base desce para baixo, topo sobe para cima.
+        let mut regions = [Region { base: 0, top: 0, r: false, w: false, x: false }; 4];
+        regions[0] = Region {
+            base: 0x1500, // nao alinhado: deve descer para 0x1000
+            top: 0x2A00,  // nao alinhado: deve subir para 0x3000
+            r: true,
+            w: true,
+            x: false,
+        };
+        let (addrs, _, _) = encode_pmp(&regions);
+        // pmpaddr = endereco_alinhado >> 2
+        assert_eq!(addrs[0], 0x1000 >> 2);
+        assert_eq!(addrs[1], 0x3000 >> 2);
     }
 }

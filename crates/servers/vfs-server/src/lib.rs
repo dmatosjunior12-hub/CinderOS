@@ -188,17 +188,26 @@ fn free_fd(fd: usize) {
 /// Invoca uma syscall via `ecall`. `a7` = número, `a0..a2` = argumentos;
 /// o retorno vem em `a0`.
 unsafe fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
-    let ret: usize;
-    core::arch::asm!(
-        "ecall",
-        in("a7") n as usize,
-        in("a0") a0,
-        in("a1") a1,
-        in("a2") a2,
-        lateout("a0") ret,
-        options(nostack),
-    );
-    ret
+    #[cfg(target_arch = "riscv32")]
+    {
+        let ret: usize;
+        core::arch::asm!(
+            "ecall",
+            in("a7") n as usize,
+            in("a0") a0,
+            in("a1") a1,
+            in("a2") a2,
+            lateout("a0") ret,
+            options(nostack),
+        );
+        ret
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        // Em host, ecall nao existe; retorna 0 (NotReady) para nao travar testes.
+        let _ = (n, a0, a1, a2);
+        0
+    }
 }
 
 /// Abre um arquivo. `path` aponta para uma string terminada em zero na memória do chamador.

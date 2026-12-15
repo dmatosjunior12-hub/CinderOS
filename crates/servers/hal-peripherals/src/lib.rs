@@ -74,19 +74,28 @@ pub fn uart_write_str(_s: &str) -> KernelResult<()> {
 /// Faixa de syscall para o kernel (roda em .user.text, acesso de U-mode permitido via PMP).
 #[link_section = ".user.text"]
 fn syscall(n: Syscall, a0: usize, a1: usize, a2: usize) -> usize {
-    let ret: usize;
-    unsafe {
-        core::arch::asm!(
-            "ecall",
-            in("a7") n as usize,
-            in("a0") a0,
-            in("a1") a1,
-            in("a2") a2,
-            lateout("a0") ret,
-            options(nostack),
-        );
+    #[cfg(target_arch = "riscv32")]
+    {
+        let ret: usize;
+        unsafe {
+            core::arch::asm!(
+                "ecall",
+                in("a7") n as usize,
+                in("a0") a0,
+                in("a1") a1,
+                in("a2") a2,
+                lateout("a0") ret,
+                options(nostack),
+            );
+        }
+        ret
     }
-    ret
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        // Em host, ecall nao existe; retorna 0 (NotReady) para nao travar testes.
+        let _ = (n, a0, a1, a2);
+        0
+    }
 }
 
 /// Entry point da tarefa servidor de periféricos.
