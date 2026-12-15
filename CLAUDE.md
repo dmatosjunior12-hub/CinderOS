@@ -35,6 +35,7 @@ Estas decisões estão implementadas e testadas. Não as questione em novas sess
 - Região PMP 0 = `.user.text` + `.user.rodata` (RX).
 - Símbolos de seção de usuário: `_suser_text` (início do `.user.text`), `_euser_text` (fim do `.user.text`), `_euser_rodata` (fim do `.user.rodata`).
 - Região PMP de código das tarefas = `[_suser_text, _euser_text)` (RX), garantidamente não vazia e não invertida.
+- Região PMP 2 = `t.bss` (subseção `.user.bss.<dono>`: `.user.bss.shared` padrão para tarefas genéricas, `.user.bss.vfs` para o servidor VFS, `.user.bss.lvgl` para o servidor LVGL). Alinhada a 4 KiB (grain PMP) via linker scripts `memory-qemu.x`/`memory.x`.
 
 ### IPC
 - Nunca decodificar payload de IPC como enum `repr(u8)` (UB por discriminante inválido). Ler `op` como `u8` e campos por offset manual (`ptr::read_unaligned`).
@@ -77,17 +78,16 @@ Estas decisões estão implementadas e testadas. Não as questione em novas sess
 
 - **Fases 1-3**: funcionais (boot QEMU com banner `fase 6 (PMP + U-mode isolado) pronto` + contador preemptado pelo timer; IPC; FreeRTOS-shim compilável).
 - **Fases 4-6**: stubs honestos (VFS, LVGL, JS-runtime, ELF-loader sem lib real; dependem de hardware/QEMU).
-- **Patches 1-12 aplicados, CI verde em cada um** (ver STATUS.md).
+- **Patches 1-13 aplicados, CI verde em cada um** (ver STATUS.md).
 - **Working tree limpo** em `origin/master`.
 
 ---
 
 ## Backlog em ordem (próximos patches)
 
-1. **`.user.bss` por tarefa** (maior mudança arquitetural restante — merece spec antes de código).
-2. **IPC bloqueante / `IpcCall` de verdade**.
-3. **Syscalls de cópia validada**.
-4. **Camada de placa ESP32-C3/C6 + imagem bootável**.
+1. **IPC bloqueante / `IpcCall` de verdade**.
+2. **Syscalls de cópia validada**.
+3. **Camada de placa ESP32-C3/C6 + imagem bootável**.
 
 ---
 

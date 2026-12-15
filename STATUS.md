@@ -103,6 +103,8 @@ Patches 1-8 aplicados, commitados e pushados para `origin/master`, com CI verde 
 
 - **Patch 12**: correção do fault de boot no vfs-server — substituiu 4 literais `b"..."` em `ramfs_init()` por `static [u8; N]` com `#[link_section = ".user.rodata"]` (mesmo padrão de `BANNER` em `main.rs`), evitando que dados de U-mode caiam em `.kernel.rodata` (fora das regiões PMP da tarefa) sob LTO fat. Step de boot no CI agora reprova qualquer linha `F<pc> <sp> [IO][UM]` no `boot.log`.
 
+- **Patch 13**: `.user.bss` por tarefa — regiao PMP 2 (`t.bss`) deixa de ser o `.user.bss` inteiro (compartilhado por todas as tarefas) e passa a apontar para uma subsecao nomeada: `.user.bss.shared` (padrao de add_task), `.user.bss.vfs` (somente servidor VFS) ou `.user.bss.lvgl` (somente servidor LVGL). Linker scripts `memory-qemu.x` e `memory.x` dividem `.user.bss` em 3 subsecoes alinhadas a 4 KiB com simbolos `_suser_bss_*`/`_euser_bss_*`. `Task` ganha campo `bss: Region`; novo `set_bss()` espelha `set_mmio()`. Mantido o total de 4 slots PMP (sem expandir `encode_pmp`). Removido campo `Task.sp` (morto desde Patch 11b).
+
 ### Armadilha conhecida — step `nm` do CI
 
 O LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.kernel.text` (abaixo de `_ekernel_bss`) e quebrar o step `nm` do CI. A solução foi trocar indexação de array por aritmética de ponteiro (`as_ptr().add` / `as_mut_ptr().add`) no VFS, não apenas ajustar linker scripts (ver commits `5c28411` e `2031af4`).
@@ -110,7 +112,7 @@ O LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.ke
 ### Débitos restantes (backlog em ordem)
 
 1. ~~Limpeza de código morto~~ (feito no Patch 11b).
-2. `.user.bss` por tarefa (maior mudança arquitetural restante — merece spec antes de código).
+2. ~~`.user.bss` por tarefa~~ (feito no Patch 13).
 3. IPC bloqueante / `IpcCall` de verdade.
 4. Syscalls de cópia validada.
 5. Camada de placa ESP32-C3/C6 + imagem bootável.
@@ -121,4 +123,5 @@ O LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.ke
 - `kill_current` funciona via Zombie + `Delete`.
 - `MAX_TASKS=16` já está em vigor (não mais 8).
 - `IpcSend` carimba `msg.src` com `current_pid`.
+- **.user.bss por tarefa**: corrigido no Patch 13 — `.user.bss` dividido em 3 subsecoes (`.user.bss.shared`, `.user.bss.vfs`, `.user.bss.lvgl`) alinhadas a 4 KiB; regiao PMP 2 de cada tarefa (`t.bss`) aponta apenas para a subsecao do proprio dono. Linker scripts `memory-qemu.x`/`memory.x` atualizados; `Task.bss` + `set_bss()` no kernel.
 - **Fault de boot no vfs-server**: corrigido no Patch 12 — literais `b"..."` em `ramfs_init()` substituídos por `static [u8; N]` com `#[link_section = ".user.rodata"]` (fora de `.kernel.rodata`, dentro da região PMP RX da tarefa). CI agora rejeita qualquer linha `F<pc> <sp> [IO][UM]` no `boot.log`.
