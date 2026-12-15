@@ -3,20 +3,36 @@
 //! depende do linker script `memory.x` e de uma toolchain de riscv32, que não
 //! estão disponíveis nesta sessão — validação aqui é `cargo check`.
 
-#![cfg(target_arch = "riscv32")]
 #![no_std]
 #![no_main]
 
+/// `panic_handler` de host: o binário `arch-riscv` é riscv32-only; no host
+/// o crate não é linkado nem executado, apenas checado. Um handler stub evita
+/// o erro `#[panic_handler] function required` do `cargo check` no host.
+#[cfg(not(target_arch = "riscv32"))]
+#[panic_handler]
+fn panic_host(_info: &core::panic::PanicInfo) -> ! {
+    loop {}
+}
+
+#[cfg(target_arch = "riscv32")]
 use core::arch::global_asm;
 
+#[cfg(target_arch = "riscv32")]
 use arch_riscv::RiscvArch;
+#[cfg(target_arch = "riscv32")]
 use kernel::arch::Arch as _;
+#[cfg(target_arch = "riscv32")]
 use kernel::Region;
+#[cfg(target_arch = "riscv32")]
 use servers_hal_peripherals::hal_peripherals_entry;
+#[cfg(target_arch = "riscv32")]
 use servers_lvgl_server::lvgl_server_entry;
+#[cfg(target_arch = "riscv32")]
 use servers_vfs_server::vfs_server_entry;
 
 // Símbolos exportados pelo linker script `memory.x` (endereços, não conteúdo).
+#[cfg(target_arch = "riscv32")]
 extern "C" {
     static _kernel_stack_top: usize;
     static _sikernel_data: u8;
@@ -32,6 +48,7 @@ extern "C" {
 
 /// Executa em M-mode fora da janela de usuário: a PMP nega acesso de U-mode a `.kernel.text`.
 /// `link_section` mantém o handler separado do código de tarefas (`.user.text`).
+#[cfg(target_arch = "riscv32")]
 #[link_section = ".kernel.text.panic"]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
@@ -44,6 +61,7 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 
 // _start é escrito inteiramente em assembly para evitar o prólogo do compilador
 // antes de inicializar sp e gp (item 6).
+#[cfg(target_arch = "riscv32")]
 global_asm!(
     ".option push",
     ".option norelax",
@@ -57,6 +75,7 @@ global_asm!(
     sym _kernel_stack_top,
 );
 
+#[cfg(target_arch = "riscv32")]
 #[no_mangle]
 pub extern "C" fn rust_main() -> ! {
     // Copia .data da Flash para a RAM e zera .bss (símbolos de memory.x).
@@ -145,6 +164,7 @@ pub extern "C" fn rust_main() -> ! {
 /// Tarefa init: loop simples (substituída pelo shell ou por app real depois).
 /// Tarefa init: imprime banner e contador via UART para verificar preempção.
 /// Linkado na seção .user.text (acesso de U-mode permitido via PMP).
+#[cfg(target_arch = "riscv32")]
 #[link_section = ".user.text"]
 fn init_task() -> ! {
     print_banner();
@@ -178,6 +198,7 @@ fn init_task() -> ! {
 
 /// Tarefa idle: prioridade mínima, dorme em wfi até o timer despertar uma tarefa bloqueada.
 /// Linkado na seção .user.text (acesso de U-mode permitido via PMP).
+#[cfg(target_arch = "riscv32")]
 #[link_section = ".user.text"]
 fn idle_task() -> ! {
     loop {
@@ -185,6 +206,7 @@ fn idle_task() -> ! {
     }
 }
 
+#[cfg(target_arch = "riscv32")]
 #[link_section = ".user.text"]
 fn uart_putc(byte: u8) {
     // NS16550 no QEMU virt: endereço 0x1000_0000.
@@ -205,6 +227,7 @@ fn uart_putc(byte: u8) {
     }
 }
 
+#[cfg(target_arch = "riscv32")]
 #[link_section = ".user.text"]
 fn print_banner() {
     #[link_section = ".user.rodata"]

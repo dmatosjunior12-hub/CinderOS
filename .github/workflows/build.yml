@@ -10,7 +10,7 @@ jobs:
 
       - run: rustup target add riscv32imac-unknown-none-elf
       - run: rustup component add llvm-tools-preview
-      - run: cargo build -p arch-riscv --release --features riscv32-bin
+      - run: cargo build -p arch-riscv --release
 
       - name: split kernel/user (nm)
         run: |
