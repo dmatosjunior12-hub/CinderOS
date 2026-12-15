@@ -30,7 +30,7 @@ Estas regras foram acordadas em sessões anteriores e devem ser respeitadas em t
 Estas decisões estão implementadas e testadas. Não as questione em novas sessões sem motivo técnico sólido.
 
 ### Memória e PMP
-- `_kernel_prot_end` (fim da área protegida, alinhado 4 KiB) é o símbolo de `valid_user_ptr`; no QEMU `_kernel_ram_end` = fim dos 64 MiB de RAM, mas a proteção usa `_kernel_prot_end`.
+- `_kernel_prot_end` (fim da área protegida, alinhado 4 KiB) é o símbolo de `valid_own`; no QEMU `_kernel_ram_end` = fim dos 64 MiB de RAM, mas a proteção usa `_kernel_prot_end`.
 - Grain PMP = 4 KiB: o linker alinha bases **e** topos das seções `.user.*`; `encode_pmp` alinha base para baixo e topo para cima de forma defensiva.
 - Região PMP 0 = `.user.text` + `.user.rodata` (RX).
 - Símbolos de seção de usuário: `_suser_text` (início do `.user.text`), `_euser_text` (fim do `.user.text`), `_euser_rodata` (fim do `.user.rodata`).
@@ -67,7 +67,7 @@ Estas decisões estão implementadas e testadas. Não as questione em novas sess
 ## Armadilhas conhecidas
 
 - **LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.kernel.text` e quebrar o step `nm` do CI** (ver commits `5c28411` e `2031af4`: a solução foi trocar indexação de array por aritmética de ponteiro no VFS, não apenas ajustar linker scripts).
-- **`valid_ptr` só aceita buffer IPC na stack da própria tarefa** (não valida endereços de usuário arbitrários).
+- **`valid_own` só aceita buffer IPC na stack da própria tarefa** (não valida endereços de usuário arbitrários).
 - **QEMU/clang não instaláveis localmente sem root/sudo** — passos de QEMU no CI rodam em `ubuntu-latest` com sudo; localmente só `cargo check`/`cargo build` são verificáveis.
 
 ---

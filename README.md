@@ -12,7 +12,7 @@ Microkernel escrito em Rust [`#![no_std]`], com isolamento de espaço de usuári
 
 | Crate | Responsabilidade |
 |-------|------------------|
-| `crates/kernel` | Núcleo agnóstico: `trait Arch`, escalonador O(1), filas IPC estáticas (`MAX_TASKS=16`, `IPC_Q=4`), dispatcher de syscalls, estado das tarefas |
+| `crates/kernel` | Núcleo agnóstico: `trait Arch`, escalonador por varredura limitada (`MAX_TASKS=16`, `IPC_Q=4`), dispatcher de syscalls, estado das tarefas |
 | `crates/arch-riscv` | Implementação RISC-V: `trap.S`, `_start`, `trap_handler`, PMP, timer CLINT, troca de contexto via `mret` |
 | `crates/arch-arm` | Implementação ARM (estrutura paralela) |
 | `crates/syscall-abi` | ABI compartilhada: enum `Syscall`, struct `IpcMessage` (payload de 64 bytes, 76 bytes no rv32), `KernelError`, `KernelResult` |
@@ -90,14 +90,12 @@ Definido em `memory-qemu.x`. RAM em `0x8000_0000` (64M):
                              _euser_rodata = fim do .user.rodata
              .user.bss      Dados não inicializados de tarefas
              .user.stacks   Pilhas de tarefas (4 KB cada)
-0x8000_8000  _suser_text    Início do código de usuário (após .kernel.stack)
-0x8400_0000  _kernel_prot_end = fim da área protegida do kernel
 0x8400_0000  _kernel_ram_end = 0x8000_0000 + 64M
 ```
 
-**PMP:** Região de código das tarefas = `[_suser_text, _euser_text)` (RX).  
-Região de dados de usuário = seções `.user.bss`, `.user.stacks` (após `_suser_text`).  
-`_kernel_prot_end` delimita a área protegida do kernel para `valid_user_ptr`.  
+**PMP:** Região de código das tarefas = `[_suser_text, _euser_rodata)` (RX).
+Região de dados de usuário = seções `.user.bss`, `.user.stacks` (após `_suser_text`).
+`_kernel_prot_end` delimita a área protegida do kernel para `valid_own`.
 UART NS16550 em `0x1000_0000` (janela RW inicial).
 
 ---
@@ -109,14 +107,13 @@ UART NS16550 em `0x1000_0000` (janela RW inicial).
 | 0 | `Yield` | Cedula voluntária do processador |
 | 1 | `Sleep` | Dorme por N ticks |
 | 2 | `Spawn` | Cria nova tarefa |
-| 3 | `IpcSend` | Envia mensagem IPC (64 bytes) |
+| 3 | `IpcSend` | Envia mensagem IPC (payload de 64 bytes) |
 | 4 | `IpcRecv` | Recebe mensagem IPC |
-| 5 | `IpcCall` | Síncrono: send + recv |
+| 5 | `IpcCall` | Síncrono: send + recv (stub, NotReady) |
 | 6 | `IrqBind` | Associa IRQ a handler (stub, NotReady) |
 | 7 | `Invalid` | Reservado |
 | 8 | `GetTickCount` | Retorna tick global |
 | 9 | `Delete` | Remove tarefa |
-| 5 | `IpcCall` | Síncrono: send + recv (stub, NotReady) |
 
 ---
 

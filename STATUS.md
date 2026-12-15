@@ -76,7 +76,7 @@ Toolchain: `cargo 1.93.1`, target `riscv32imac-unknown-none-elf` instalado. `car
 
 ## Status honesto — o que está implementado vs pendente
 
-O que está implementado: kernel com scheduler por varredura limitada, filas IPC estáticas, syscalls (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind/GetTickCount/Delete), task stack 4 KB, PMP com janela UART-only (CLINT negado), syscalls 8 e 9 mapeadas, stacks rodando em U-mode, `hal-peripherals` como tarefa de boot, `--no-relax` nos rustflags, `cargo check` passando para `riscv32imac-unknown-none-elf`.
+O que está implementado: kernel com scheduler por varredura limitada, filas IPC estáticas, syscalls (Yield/Sleep/Spawn/IpcSend/IpcRecv/IpcCall/IrqBind/GetTickCount/Delete — IpcCall e IrqBind são stubs NotReady), task stack 4 KB, PMP com janela UART-only (CLINT negado), syscalls 8 e 9 mapeadas, stacks rodando em U-mode, `hal-peripherals` como tarefa de boot, `--no-relax` nos rustflags, `cargo check` passando para `riscv32imac-unknown-none-elf`.
 
 ### Patches aplicados (sessão 2026-12-14)
 
