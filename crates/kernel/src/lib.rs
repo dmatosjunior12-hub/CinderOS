@@ -53,8 +53,6 @@ pub struct Task {
     pub sp: usize,
     /// PC a restaurar no mret (ponto de entrada para tarefas novas).
     pub mepc: usize,
-    /// Ponto de entrada da tarefa (usado ao criar a tarefa).
-    pub entry: usize,
     /// PID do criador (dono da fila). Usado para checar permissão em `IpcRecv`.
     pub owner: usize,
     pub ticks: u64,
@@ -67,8 +65,6 @@ pub struct Task {
     // PMP por tarefa (A2): regiões de memória que a tarefa pode acessar em U-mode.
     pub data: Region,
     pub mmio: Region,
-    /// Número de reinicializações restantes (A4: restart_current).
-    pub restarts: u8,
     /// Parâmetro pv passado na criação (a0 na entry).
     pub pv: usize,
 }
@@ -81,7 +77,6 @@ impl Task {
             priority,
             sp,
             mepc: entry,
-            entry,
             ticks: 0,
             sleep_until: 0,
             owner,
@@ -90,11 +85,9 @@ impl Task {
             ipc_queue: [None; IPC_Q],
             data: Region { base: 0, top: 0, r: false, w: false, x: false },
             mmio: Region { base: 0, top: 0, r: false, w: false, x: false },
-            restarts: 0,
             pv: 0,
         }
-    }
-}
+    }}
 
 /// Handler de saída de tarefa: chama Delete e gira se não morrer.
 /// Linkado na seção .user.text (acesso de U-mode permitido via PMP).
@@ -122,7 +115,6 @@ pub extern "C" fn task_exit() -> ! {
 
 static mut TASKS: [Option<Task>; MAX_TASKS] = [None; MAX_TASKS];
 static mut CURRENT_PID: usize = 0;
-static mut NEXT_SP: usize = 0;
 /// PID da tarefa idle (sempre Ready). Garante que o escalonador nunca trave
 /// quando nenhuma outra tarefa estiver pronta.
 static mut IDLE_PID: usize = 0;
@@ -154,7 +146,7 @@ struct TrapFrame {
 /// este array guarda o estado completo de cada tarefa entre traps.
 static mut FRAMES: [TrapFrame; MAX_TASKS] = [TrapFrame { regs: [0; 31] }; MAX_TASKS];
 /// Total de mensagens IPC enviadas (estatística exposta ao shell via `ipc-stat`).
-static mut IPC_SENT: AtomicUsize = AtomicUsize::new(0);
+static IPC_SENT: AtomicUsize = AtomicUsize::new(0);
 /// Valor padrão de `gp` copiado do contexto de boot (usado nos frames iniciais).
 static mut DEFAULT_GP: usize = 0;
 /// Valor padrão de `tp` copiado do contexto de boot (usado nos frames iniciais).
@@ -261,7 +253,6 @@ pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
         let mut task = Task::new(pid, priority, user_sp, entry, CURRENT_PID);
         task.data = Region { base: stack_start, top: stack_end, r: true, w: true, x: false };
         task.mmio = Region { base: 0, top: 0, r: false, w: false, x: false };
-        task.restarts = 0;
         task.pv = pv;
         TASKS[slot] = Some(task);
         Ok(pid)
@@ -495,18 +486,6 @@ pub unsafe fn ipc_recv(src: usize, msg: &mut IpcMessage) -> KernelResult<()> {
     Ok(())
 }
 
-/// Retorna o stack pointer de uma tarefa (usado para restaurar o contexto).
-pub fn task_sp(pid: usize) -> usize {
-    unsafe {
-        TASKS
-            .iter()
-            .flatten()
-            .find(|t| t.pid == pid)
-            .map(|t| t.sp)
-            .unwrap_or(0)
-    }
-}
-
 /// Retorna o `mepc` de uma tarefa (PC a restaurar no `mret`).
 pub fn task_mepc(pid: usize) -> usize {
     unsafe {
@@ -517,16 +496,6 @@ pub fn task_mepc(pid: usize) -> usize {
             .map(|t| t.mepc)
             .unwrap_or(0)
     }
-}
-
-/// Define o próximo stack pointer a ser restaurado (usado por `context_switch`).
-pub unsafe fn set_next_sp(sp: usize) {
-    NEXT_SP = sp;
-}
-
-/// Retorna o próximo stack pointer a restaurar.
-pub unsafe fn next_sp() -> usize {
-    NEXT_SP
 }
 
 /// Retorna o total de mensagens IPC enviadas (estatística para `ipc-stat`).

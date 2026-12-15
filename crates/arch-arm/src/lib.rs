@@ -1,5 +1,9 @@
 #![no_std]
 
+// AVISO: STUB NAO IMPLEMENTADO. context_switch retorna normalmente,
+// o que viola o contrato da trait Arch ("nunca retorna").
+// Nao linkar esta crate em nenhum firmware.
+
 use kernel::arch::Arch;
 use kernel::Region;
 

@@ -26,7 +26,7 @@ fn tasks_ipc_and_limits() {
     }
     assert_eq!(task_mepc(a), 0x1234);
     assert_eq!(task_mepc(b), 0x200, "mepc inicial deve ser o entry");
-    assert_eq!(task_sp(b) % 16, 0, "pilha alinhada a 16 B");
+    assert_eq!(task_regions(b)[1].top % 16, 0, "pilha alinhada a 16 B");
 
     // IPC: entrega, payload e src carimbado pelo kernel
     unsafe {

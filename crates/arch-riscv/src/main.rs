@@ -152,7 +152,7 @@ pub extern "C" fn rust_main() -> ! {
     unsafe {
         RiscvArch::context_switch(
             &dummy_sp as *const usize as *mut usize,
-            kernel::task_sp(init_pid),
+            0, // task_sp removido: o contexto real vive em FRAMES[slot].regs[30]; o arg é ignorado pela impl
         );
     }
 

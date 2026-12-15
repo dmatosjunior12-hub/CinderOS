@@ -236,10 +236,7 @@ impl Arch for RiscvArch {
         }
     }
 
-    unsafe fn context_switch(_current_sp: *mut usize, next_sp: usize) {
-        unsafe {
-            kernel::set_next_sp(next_sp);
-        }
+    unsafe fn context_switch(_current_sp: *mut usize, _next_sp: usize) {
         // `ecall` dispara o trap_handler, que efetiva a troca de contexto.
         // a7 = número da syscall (0 = Yield); a0 recebe o novo sp (descartado aqui).
         unsafe {
