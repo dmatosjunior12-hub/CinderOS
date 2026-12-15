@@ -97,18 +97,22 @@ Patches 1-8 aplicados, commitados e pushados para `origin/master`, com CI verde 
 - **Patch 10.1**: completa gates de host — `freertos-shim` syscall helper, `main.rs` `#![cfg(target_arch = "riscv32")]`, API parity de `RiscvArch`, CLAUDE.md `valid_user_ptr`, CI `cargo check --workspace` no host.
 - **Patch 10.2**: remove `required-features` do `[[bin]]` do `arch-riscv` (eliminava build silencioso sem ELF); `#![cfg]` de `main.rs` vira gates por-item com `panic_handler` stub de host; CI volta a `cargo build -p arch-riscv --release`.
 
+- **Patch 11a**: CI desassembla o PC do fault no binário do CI — step "dono dos PCs de fault (diag)" em build.yml agora roda llvm-objdump em volta de cada PC extraído de boot.log, imprimindo ::error::FAULT-PC com dono (símbolo + offset) e instruções adjacentes. Step é defensivo (exit 0, if: always) para nunca reprovar um job que passou no boot.
+
+- **Patch 11b**: limpeza de código morto — removido Task.sp/entry/restarts, NEXT_SP, set_next_sp/next_sp, task_sp(), static mut IPC_SENT, [workspace.dependencies] inutilizado; comentários esclarecedores em net-server e arch-arm.
+
 ### Armadilha conhecida — step `nm` do CI
 
 O LTO fat pode colocar código `core` monomorfizado de crate de servidor em `.kernel.text` (abaixo de `_ekernel_bss`) e quebrar o step `nm` do CI. A solução foi trocar indexação de array por aritmética de ponteiro (`as_ptr().add` / `as_mut_ptr().add`) no VFS, não apenas ajustar linker scripts (ver commits `5c28411` e `2031af4`).
 
 ### Débitos restantes (backlog em ordem)
 
-1. Limpeza de código morto: `Task.sp`/`entry`/`restarts`, `NEXT_SP`, deps de workspace não usadas, `net-server` vazio (stub), `arch-arm` stub (Patch 11).
+1. ~~Limpeza de código morto~~ (feito no Patch 11b).
 2. `.user.bss` por tarefa (maior mudança arquitetural restante — merece spec antes de código).
 3. IPC bloqueante / `IpcCall` de verdade.
 4. Syscalls de cópia validada.
 5. Camada de placa ESP32-C3/C6 + imagem bootável.
-6. **Correção do fault de boot em `lvgl_server_entry`**: diagnóstico pendente — requer o binário exato da run do CI (`49430241040`) para mapear PC `0x80007752` a uma instrução. Endereços do binário local não batem com a anotação SYM do CI (ex.: `lvgl_server_entry=80007590` no CI vs `80007648` local), invalida­ndo a análise por PC. `rustc 1.93.1` local. Não corrigir sem a causa confirmada.
+6. **Correção do fault de boot em `lvgl_server_entry`**: diagnóstico em andamento — o CI (Patch 11a) agora desassembla cada PC de fault em volta do endereço e imprime ::error::FAULT-PC com dono (símbolo + offset) e instruções. Aguardar saída do CI para identificar a instrução exata (mcause=5, U-mode load access fault) e a região PMP negada. Não corrigir sem a causa confirmada.
 
 ### Itens já resolvidos (não são mais débitos)
 
