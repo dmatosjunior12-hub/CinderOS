@@ -28,7 +28,7 @@ pub type TaskFunction_t = extern "C" fn(*mut c_void);
 const IPC_PAYLOAD: usize = 64;
 
 /// Tamanho do item por descritor de fila (índice = ID − 1). Máx. 16 filas.
-#[link_section = ".user.bss"]
+#[link_section = ".user.bss.shared"]
 static mut QUEUE_ITEM_SIZE: [usize; 16] = [0; 16];
 
 /// Invoca uma syscall via `ecall`. `a7` = número, `a0..a2` = argumentos;

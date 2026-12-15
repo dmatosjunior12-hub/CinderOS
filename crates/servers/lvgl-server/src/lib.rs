@@ -59,7 +59,7 @@ pub const FB_BPP: usize = 2; // RGB565
 #[repr(align(16))]
 struct Framebuffer([u8; FB_WIDTH * FB_HEIGHT * FB_BPP]);
 
-#[link_section = ".user.bss"]
+#[link_section = ".user.bss.lvgl"]
 static mut FRAMEBUFFER: Framebuffer = Framebuffer([0; FB_WIDTH * FB_HEIGHT * FB_BPP]);
 
 /// Cor de fundo padrão (preto RGB565).

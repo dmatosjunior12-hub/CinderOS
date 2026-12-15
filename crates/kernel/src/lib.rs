@@ -49,8 +49,6 @@ pub struct Task {
     pub pid: usize,
     pub state: TaskState,
     pub priority: u8,
-    /// Stack pointer da tarefa (salvo/restaurado a cada troca de contexto).
-    pub sp: usize,
     /// PC a restaurar no mret (ponto de entrada para tarefas novas).
     pub mepc: usize,
     /// PID do criador (dono da fila). Usado para checar permissão em `IpcRecv`.
@@ -64,18 +62,21 @@ pub struct Task {
     pub ipc_queue: [Option<IpcMessage>; IPC_Q],
     // PMP por tarefa (A2): regiões de memória que a tarefa pode acessar em U-mode.
     pub data: Region,
+    /// Subseção `.user.bss.<dono>` desta tarefa (região PMP 2). Default =
+    /// `.user.bss.shared` para tarefas genéricas; servidores recebem a própria
+    /// subseção via `set_bss()`.
+    pub bss: Region,
     pub mmio: Region,
     /// Parâmetro pv passado na criação (a0 na entry).
     pub pv: usize,
 }
 
 impl Task {
-    const fn new(pid: usize, priority: u8, sp: usize, entry: usize, owner: usize) -> Self {
+    const fn new(pid: usize, priority: u8, entry: usize, owner: usize) -> Self {
         Self {
             pid,
             state: TaskState::Ready,
             priority,
-            sp,
             mepc: entry,
             ticks: 0,
             sleep_until: 0,
@@ -84,6 +85,7 @@ impl Task {
             ipc_len: 0,
             ipc_queue: [None; IPC_Q],
             data: Region { base: 0, top: 0, r: false, w: false, x: false },
+            bss: Region { base: 0, top: 0, r: false, w: false, x: false },
             mmio: Region { base: 0, top: 0, r: false, w: false, x: false },
             pv: 0,
         }
@@ -166,6 +168,18 @@ extern "C" {
     static _suser_bss: u8;
     /// Fim da seção .user.bss.
     static _euser_bss: u8;
+    /// Início da subseção .user.bss.shared (runtime/libs — padrão de toda tarefa).
+    static _suser_bss_shared: u8;
+    /// Fim da subseção .user.bss.shared.
+    static _euser_bss_shared: u8;
+    /// Início da subseção .user.bss.vfs (FILES/OPEN_FILES/FILE_COUNT — somente vfs).
+    static _suser_bss_vfs: u8;
+    /// Fim da subseção .user.bss.vfs.
+    static _euser_bss_vfs: u8;
+    /// Início da subseção .user.bss.lvgl (FRAMEBUFFER — somente lvgl).
+    static _suser_bss_lvgl: u8;
+    /// Fim da subseção .user.bss.lvgl.
+    static _euser_bss_lvgl: u8;
     /// Fim da RAM do kernel, definido pelo linker script.
     static _kernel_ram_end: u8;
     /// Início da RAM do kernel (fronteira inferior da memória protegida).
@@ -250,8 +264,9 @@ pub fn add_task(priority: u8, pv: usize, entry: usize) -> KernelResult<usize> {
         FRAMES[slot].regs[2] = DEFAULT_TP;
         FRAMES[slot].regs[8] = pv;
         FRAMES[slot].regs[30] = user_sp;
-        let mut task = Task::new(pid, priority, user_sp, entry, CURRENT_PID);
+        let mut task = Task::new(pid, priority, entry, CURRENT_PID);
         task.data = Region { base: stack_start, top: stack_end, r: true, w: true, x: false };
+        task.bss = Region { base: user_bss_shared_start(), top: user_bss_shared_end(), r: true, w: true, x: false };
         task.mmio = Region { base: 0, top: 0, r: false, w: false, x: false };
         task.pv = pv;
         TASKS[slot] = Some(task);
@@ -284,7 +299,7 @@ pub fn idle_pid() -> usize {
 /// Usado por `Arch::apply_regions` na troca de contexto (A2).
 /// Região 0: .user.rodata + .user.text (executável, somente-leitura).
 /// Região 1: stack da tarefa (leitura/escrita, vindo de `t.data`).
-/// Região 2: .user.bss compartilhado (leitura/escrita).
+/// Região 2: subseção `.user.bss.<dono>` da tarefa (vindo de `t.bss`).
 /// Região 3: MMIO da tarefa (vindo de `t.mmio`, pode estar zerado).
 pub fn task_regions(pid: usize) -> [Region; 4] {
     let empty = Region { base: 0, top: 0, r: false, w: false, x: false };
@@ -301,13 +316,7 @@ pub fn task_regions(pid: usize) -> [Region; 4] {
                 x: true,
             },
             t.data,
-            Region {
-                base: user_bss_start(),
-                top: user_bss_end(),
-                r: true,
-                w: true,
-                x: false,
-            },
+            t.bss,
             t.mmio,
         ]
     }
@@ -349,11 +358,11 @@ pub fn user_rodata_end() -> usize {
     }
 }
 
-/// Início da seção `.user.bss` (dados não inicializados de tarefas/servidores).
-pub fn user_bss_start() -> usize {
+/// Início da subseção `.user.bss.shared` (símbolo do linker).
+pub fn user_bss_shared_start() -> usize {
     #[cfg(target_arch = "riscv32")]
     {
-        unsafe { core::ptr::addr_of!(_suser_bss) as usize }
+        unsafe { core::ptr::addr_of!(_suser_bss_shared) as usize }
     }
     #[cfg(not(target_arch = "riscv32"))]
     {
@@ -361,11 +370,59 @@ pub fn user_bss_start() -> usize {
     }
 }
 
-/// Fim da seção `.user.bss`.
-pub fn user_bss_end() -> usize {
+/// Fim da subseção `.user.bss.shared`.
+pub fn user_bss_shared_end() -> usize {
     #[cfg(target_arch = "riscv32")]
     {
-        unsafe { core::ptr::addr_of!(_euser_bss) as usize }
+        unsafe { core::ptr::addr_of!(_euser_bss_shared) as usize }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
+    }
+}
+
+/// Início da subseção `.user.bss.vfs` (símbolo do linker).
+pub fn user_bss_vfs_start() -> usize {
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe { core::ptr::addr_of!(_suser_bss_vfs) as usize }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
+    }
+}
+
+/// Fim da subseção `.user.bss.vfs`.
+pub fn user_bss_vfs_end() -> usize {
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe { core::ptr::addr_of!(_euser_bss_vfs) as usize }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
+    }
+}
+
+/// Início da subseção `.user.bss.lvgl` (símbolo do linker).
+pub fn user_bss_lvgl_start() -> usize {
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe { core::ptr::addr_of!(_suser_bss_lvgl) as usize }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
+    }
+}
+
+/// Fim da subseção `.user.bss.lvgl`.
+pub fn user_bss_lvgl_end() -> usize {
+    #[cfg(target_arch = "riscv32")]
+    {
+        unsafe { core::ptr::addr_of!(_euser_bss_lvgl) as usize }
     }
     #[cfg(not(target_arch = "riscv32"))]
     {
@@ -378,6 +435,15 @@ pub fn user_bss_end() -> usize {
 pub unsafe fn set_mmio(pid: usize, region: Region) {
     if let Some(task) = TASKS.iter_mut().flatten().find(|t| t.pid == pid) {
         task.mmio = region;
+    }
+}
+
+/// Define a subseção `.user.bss.<dono>` de uma tarefa (região PMP 2).
+/// Chamado por `rust_main` após criar servidores (lvgl/vfs) para conceder
+/// apenas a própria subseção de bss, não o bss inteiro.
+pub unsafe fn set_bss(pid: usize, region: Region) {
+    if let Some(task) = TASKS.iter_mut().flatten().find(|t| t.pid == pid) {
+        task.bss = region;
     }
 }
 

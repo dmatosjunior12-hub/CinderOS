@@ -74,13 +74,13 @@ struct OpenFile {
 }
 
 /// Tabela estática de arquivos (RAMFS).
-#[link_section = ".user.bss"]
+#[link_section = ".user.bss.vfs"]
 static mut FILES: [FileEntry; MAX_FILES] = unsafe { core::mem::zeroed() };
 /// Tabela de descritores abertos.
-#[link_section = ".user.bss"]
+#[link_section = ".user.bss.vfs"]
 static mut OPEN_FILES: [OpenFile; MAX_OPEN_FILES] = unsafe { core::mem::zeroed() };
 /// Número de arquivos registrados.
-#[link_section = ".user.bss"]
+#[link_section = ".user.bss.vfs"]
 static mut FILE_COUNT: usize = 0;
 
 // Literais b"..." puros vão para .rodata.str1.1 e, sob LTO fat,

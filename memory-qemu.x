@@ -104,17 +104,34 @@ _suser_start = .;
         _euser_rodata = .;
     } > RAM_QEMU
 
-    .user.bss (NOLOAD) : ALIGN(16)
+    .user.bss (NOLOAD) : ALIGN(4096)
     {
         _suser_bss = .;
-        *(.user.bss .user.bss.*);
+        /* SHARED: runtime/libs usados por qualquer tarefa (padrao do
+           add_task: tarefas genericas/spawned e o shim FreeRTOS). */
+        _suser_bss_shared = .;
+        *(.user.bss.shared .user.bss.shared.*);
         *compiler_builtins*(.bss .bss.* .sbss .sbss.*);
         *core*(.bss .bss.* .sbss .sbss.*);
         *alloc*(.bss .bss.* .sbss .sbss.*);
-        *servers_lvgl_server*(.bss .bss.* .sbss .sbss.*);
         *servers_hal_peripherals*(.bss .bss.* .sbss .sbss.*);
-        *servers_vfs_server*(.bss .bss.* .sbss .sbss.*);
+        *servers_js_runtime_server*(.bss .bss.* .sbss .sbss.*);
+        *servers_elf_loader*(.bss .bss.* .sbss .sbss.*);
+        *servers_net_server*(.bss .bss.* .sbss .sbss.*);
+        *user_shell*(.bss .bss.* .sbss .sbss.*);
+        *freertos_shim*(.bss .bss.* .sbss .sbss.*);
         . = ALIGN(4096);
+        _euser_bss_shared = .;
+        /* VFS: FILES/OPEN_FILES/FILE_COUNT — somente a tarefa vfs. */
+        _suser_bss_vfs = .;
+        *(.user.bss.vfs .user.bss.vfs.*);
+        . = ALIGN(4096);
+        _euser_bss_vfs = .;
+        /* LVGL: FRAMEBUFFER — somente a tarefa lvgl. */
+        _suser_bss_lvgl = .;
+        *(.user.bss.lvgl .user.bss.lvgl.*);
+        . = ALIGN(4096);
+        _euser_bss_lvgl = .;
         _euser_bss = .;
     } > RAM_QEMU
 

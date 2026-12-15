@@ -137,8 +137,14 @@ pub extern "C" fn rust_main() -> ! {
     }
     let idle_pid = kernel::add_task(0, 0, idle_task as *const () as usize).expect("idle");
     unsafe { kernel::set_idle(idle_pid) };
-    let _lvgl_pid = kernel::add_task(1, 0, lvgl_server_entry as *const () as usize);
-    let _vfs_pid = kernel::add_task(1, 0, vfs_server_entry as *const () as usize);
+    if let Ok(lvgl_pid) = kernel::add_task(1, 0, lvgl_server_entry as *const () as usize) {
+        // FRAMEBUFFER é só do lvgl-server: a região PMP 2 dele passa a ser
+        // apenas a subseção .user.bss.lvgl (não mais o bss inteiro).
+        unsafe { kernel::set_bss(lvgl_pid, Region { base: kernel::user_bss_lvgl_start(), top: kernel::user_bss_lvgl_end(), r: true, w: true, x: false }) };
+    }
+    if let Ok(vfs_pid) = kernel::add_task(1, 0, vfs_server_entry as *const () as usize) {
+        unsafe { kernel::set_bss(vfs_pid, Region { base: kernel::user_bss_vfs_start(), top: kernel::user_bss_vfs_end(), r: true, w: true, x: false }) };
+    }
     let _hal_pid = kernel::add_task(1, 0, hal_peripherals_entry as *const () as usize);
 
     // Arma o timer. MPIE será setado no trap_handler antes de cada mret.
