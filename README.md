@@ -129,6 +129,29 @@ Workflow `.github/workflows/build.yml`, rodado em todo `push` e `pull_request`:
 
 ---
 
+## Resultados de boot (provas)
+
+O boot real é validado a cada `push`/`pull_request` no GitHub Actions (`.github/workflows/build.yml`), executando QEMU `qemu-system-riscv32 -machine virt` no `ubuntu-latest`:
+
+- **Banner:** `rust-microkernel-os: fase 6 (PMP + U-mode isolado) pronto` é capturado na saída serial (UART) — confirma que `_start`, o banner UART e a inicialização básica funcionam.
+- **Contador:** A tarefa `init_task` imprime `0, 1, 2, ...` em U-mode, preemptada pelo timer CLINT a cada `TICK_MS` (10 ms) — prova de escalonamento preemptivo e de troca de contexto via `mret`.
+- **Sem faults de U-mode:** Nenhuma linha `F<pc> <sp> [IO][UM]` aparece no `boot.log` durante o boot — confirma isolamento de PMP e que nenhuma tarefa morre no boot.
+- **Prazo:** O QEMU é limitado a 20s (`timeout 20`); o kernel roda em loop infinito, então código de saída diferente de zero (ou timeout 124) é esperado e aceito.
+
+Para reproduzir localmente:
+
+```bash
+cargo build -p arch-riscv --release
+timeout 20 qemu-system-riscv32 \
+  -machine virt -bios none -nographic -display none -monitor none \
+  -serial file:boot.log \
+  -kernel target/riscv32imac-unknown-none-elf/release/arch-riscv
+```
+
+> `qemu-system-riscv32` não está instalável neste ambiente de desenvolvimento sem root/sudo, portanto o boot real só é verificável no GitHub Actions.
+
+---
+
 ## Status do desenvolvimento
 
 Consulte [`STATUS.md`](STATUS.md) para o controle detalhado de fases, débitos técnicos e critérios de aceite.
