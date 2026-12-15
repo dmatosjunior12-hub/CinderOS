@@ -30,7 +30,7 @@ Estas regras foram acordadas em sessões anteriores e devem ser respeitadas em t
 Estas decisões estão implementadas e testadas. Não as questione em novas sessões sem motivo técnico sólido.
 
 ### Memória e PMP
-- `_kernel_prot_end` (fim da área protegida, alinhado 4 KiB) é o símbolo de `valid_own`; no QEMU `_kernel_ram_end` = fim dos 64 MiB de RAM, mas a proteção usa `_kernel_prot_end`.
+- `_kernel_prot_end` (fim da área protegida, alinhado 4 KiB) é o símbolo de `valid_user_ptr`; no QEMU `_kernel_ram_end` = fim dos 64 MiB de RAM, mas a proteção usa `_kernel_prot_end`.
 - Grain PMP = 4 KiB: o linker alinha bases **e** topos das seções `.user.*`; `encode_pmp` alinha base para baixo e topo para cima de forma defensiva.
 - Região PMP 0 = `.user.text` + `.user.rodata` (RX).
 - Símbolos de seção de usuário: `_suser_text` (início do `.user.text`), `_euser_text` (fim do `.user.text`), `_euser_rodata` (fim do `.user.rodata`).

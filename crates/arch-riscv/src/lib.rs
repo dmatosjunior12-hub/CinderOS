@@ -6,10 +6,13 @@
 
 #![no_std]
 
+#[cfg(target_arch = "riscv32")]
 use core::arch::{asm, global_asm};
 
+#[cfg(target_arch = "riscv32")]
 use kernel::arch::Arch;
 use kernel::Region;
+#[cfg(target_arch = "riscv32")]
 use syscall_abi::Syscall;
 
 // Monta o vetor de trap em trap.S. Sem isso `trap_entry` fica indefinido e o
@@ -17,7 +20,6 @@ use syscall_abi::Syscall;
 #[cfg(target_arch = "riscv32")]
 global_asm!(include_str!("trap.S"));
 
-#[cfg(target_arch = "riscv32")]
 pub struct RiscvArch;
 
 #[cfg(target_arch = "riscv32")]
@@ -41,8 +43,11 @@ extern "C" {
 }
 
 /// Timer já habilitado (set depois da primeira tarefa).
+#[cfg(target_arch = "riscv32")]
 static mut TIMER_ENABLED: bool = false;
+#[cfg(target_arch = "riscv32")]
 static mut DIAG_COUNT: usize = 0;
+#[cfg(target_arch = "riscv32")]
 const DIAG_MAX: usize = 32;
 
 /// Handler de trap chamado por `trap.S`.

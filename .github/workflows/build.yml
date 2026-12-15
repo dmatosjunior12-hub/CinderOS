@@ -10,7 +10,7 @@ jobs:
 
       - run: rustup target add riscv32imac-unknown-none-elf
       - run: rustup component add llvm-tools-preview
-      - run: cargo build -p arch-riscv --release
+      - run: cargo build -p arch-riscv --release --features riscv32-bin
 
       - name: split kernel/user (nm)
         run: |
@@ -77,4 +77,4 @@ jobs:
 
       - name: testes de host (kernel + arch-riscv)
         if: always()
-        run: cargo test -p kernel --tests --target x86_64-unknown-linux-gnu -- --test-threads=1 && cargo test -p arch-riscv --lib --target x86_64-unknown-linux-gnu -- --test-threads=1
+        run: cargo check --workspace --target x86_64-unknown-linux-gnu && cargo test -p kernel --tests --target x86_64-unknown-linux-gnu -- --test-threads=1 && cargo test -p arch-riscv --lib --target x86_64-unknown-linux-gnu -- --test-threads=1

@@ -3,6 +3,7 @@
 //! depende do linker script `memory.x` e de uma toolchain de riscv32, que não
 //! estão disponíveis nesta sessão — validação aqui é `cargo check`.
 
+#![cfg(target_arch = "riscv32")]
 #![no_std]
 #![no_main]
 

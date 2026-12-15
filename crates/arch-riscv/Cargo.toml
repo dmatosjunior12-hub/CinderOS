@@ -3,6 +3,17 @@ name = "arch-riscv"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "arch-riscv"
+path = "src/main.rs"
+required-features = ["riscv32-bin"]
+
+[features]
+riscv32-bin = []
+
 [dependencies]
 kernel = { path = "../kernel" }
 syscall-abi = { path = "../syscall-abi" }
